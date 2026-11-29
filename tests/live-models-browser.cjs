@@ -79,6 +79,7 @@ const source = instrument(prepareSource(fs.readFileSync(path.join(__dirname, '..
         const sourceFor = async (room, predicate=()=>true) => (await sources()).find(item=>item.room===room&&predicate(item));
         const group = room => viewer.locator('.tools-live-source[data-live-room="'+room+'"]');
         const check = room => group(room).locator('input[data-live-source]');
+        const report = room => viewer.locator('#tools-live-samples [data-live-report="'+room+'"]');
         const rowStatus = room => group(room).locator('[data-live-status]').textContent();
         const inspection = () => viewer.locator('#tools-chart-inspection tbody tr td').allTextContents();
         const end = async () => {await viewer.locator('#tools-analysis-chart').focus();await viewer.keyboard.press('End');};
@@ -102,7 +103,7 @@ const source = instrument(prepareSource(fs.readFileSync(path.join(__dirname, '..
         assert(await check('alpha_model').isChecked());assert(await check('beta_model').isChecked());
         try {await viewer.waitForSelector('#tools-analysis-chart');}
         catch(error) {throw Error(error.message+'\nLive view:\n'+await viewer.locator('#tools-live-models').innerText()+'\nSources: '+JSON.stringify(await sources()));}
-        await viewer.selectOption('#tools-live-window','Infinity');
+        assert.equal(await viewer.locator('#tools-live-window').inputValue(),'Infinity','a new Live comparison starts at Full range');
         assert(!(await viewer.locator('#tools-live-chooser').evaluate(element=>element.open)),'model choices start folded so the chart has priority');
         assert.match(await rowStatus('alpha_model'),/tracking/i);
         assert.equal(await viewer.locator('#tools-chart-inspection tbody tr').count(),2);
@@ -168,21 +169,40 @@ const source = instrument(prepareSource(fs.readFileSync(path.join(__dirname, '..
         await beta.evaluate(()=>ViewerTracker.__liveTest.publish());await refresh();await waitText(group('beta_model').locator('[data-live-status]'),/tracking/i);
         assert.equal(await lineStyle('beta_model'),'solid','a recovered publisher returns to a solid line');
 
-        const waiting=await open('waiting_model',[]);await refresh();
+        const waiting=await open('waiting_model',[]);
+        await group('waiting_model').waitFor({state:'attached'});
         assert.match(await rowStatus('waiting_model'),/waiting.*first sample/i);
         assert(await check('waiting_model').isDisabled(),'a zero-sample source cannot supply an invented chart');
-        await waiting.evaluate(()=>ViewerTracker.__liveTest.scan());await refresh();
+        assert(!(await check('waiting_model').isChecked()));
+        await waiting.evaluate(()=>ViewerTracker.__liveTest.scan());
+        await report('waiting_model').waitFor();
         assert(!(await check('waiting_model').isDisabled()),'the first accepted sample makes a source available');
-        assert(!(await check('waiting_model').isChecked()),'a newly available source does not change an existing selection');
+        assert(await check('waiting_model').isChecked(),'the first sample adds the new model without a manual refresh');
+        assert.equal(await viewer.locator('#tools-chart-inspection tbody tr').count(),3);
         await viewer.locator('#tools-live-chooser > summary').click();
-        await check('waiting_model').check();assert.equal(await viewer.locator('#tools-chart-inspection tbody tr').count(),3);
+        const waitingId=await check('waiting_model').getAttribute('data-live-source');
         await check('waiting_model').uncheck();assert.equal(await viewer.locator('#tools-chart-inspection tbody tr').count(),2);
         await closePublisher(waiting);await refresh();
+        const reopened=await open('waiting_model',[25,35]);
+        await viewer.waitForFunction(previous=>{
+            const input=document.querySelector('.tools-live-source[data-live-room="waiting_model"] input[data-live-source]');
+            return input && input.dataset.liveSource!==previous && !input.disabled;
+        },waitingId);
+        assert(!(await check('waiting_model').isChecked()),'a new tab for a deselected model stays unchecked');
+        assert.equal(await report('waiting_model').count(),0);
+        await closePublisher(reopened);await refresh();
         await viewer.click('#tools-live-freeze');
+        const frozenArrival=await open('frozen_arrival',[30,40]);
+        await group('frozen_arrival').waitFor({state:'attached'});
+        assert(!(await check('frozen_arrival').isChecked()),'Freeze defers adding new sessions');
+        assert.equal(await report('frozen_arrival').count(),0);
         await beta.evaluate(()=>ViewerTracker.__liveTest.stop());await waitText(group('beta_model').locator('[data-live-status]'),/stopped/i);
         assert.equal(await lineStyle('beta_model'),'dashed','Stop restyles a frozen snapshot');
         assert.equal(await lineStyle('alpha_model'),'solid','the other ongoing line stays solid');
         await viewer.click('#tools-live-freeze');
+        await report('frozen_arrival').waitFor();
+        assert(await check('frozen_arrival').isChecked(),'Resume adds models discovered while frozen');
+        await check('frozen_arrival').uncheck();await closePublisher(frozenArrival);await refresh();
 
         const historyBefore=await beta.evaluate(()=>ViewerTracker.__liveTest.state());
         await viewer.locator('#tools-live-chooser > summary').click();
@@ -206,6 +226,22 @@ const source = instrument(prepareSource(fs.readFileSync(path.join(__dirname, '..
         assert.equal(await check('alpha_model').getAttribute('data-live-source'),newest.id,'the replacement session requires an explicit choice');
         await alpha.evaluate(()=>ViewerTracker.__liveTest.leave());await refresh();
         await waitText(group('alpha_model').locator('[data-live-status]'),/unavailable|changed|left/i);
+
+        const clearedWaiting=await open('cleared_waiting',[]);
+        await group('cleared_waiting').waitFor({state:'attached'});
+        await viewer.locator('#tools-live-chooser').evaluate(element=>element.open=true);
+        await viewer.click('#tools-live-clear');
+        assert.equal(await viewer.locator('#tools-analysis-chart').count(),0);
+        await advance(60000);await clearedWaiting.evaluate(()=>ViewerTracker.__liveTest.scan());
+        await viewer.waitForFunction(()=>document.querySelector('.tools-live-source[data-live-room="cleared_waiting"]')?.dataset.liveSampleCount==='1');
+        assert(!(await check('cleared_waiting').isChecked()),'Clear keeps a known waiting room out after its first sample');
+        assert.equal(await viewer.locator('#tools-analysis-chart').count(),0);
+        const scansBeforeNewTab=calls.length;
+        const afterClear=await open('after_clear',[20,30]);
+        await report('after_clear').waitFor();
+        assert(await check('after_clear').isChecked(),'Clear still allows a newly discovered room to join');
+        assert.equal(calls.length,scansBeforeNewTab,'joining uses the new tab’s samples without issuing a request');
+        await closePublisher(clearedWaiting);await closePublisher(afterClear);
         const callCount=calls.length;
         await viewer.click('#tools-close');
         assert.equal(await viewer.evaluate(()=>window.__gmListeners.size),baselineListeners,'closing Library releases live-source listeners');

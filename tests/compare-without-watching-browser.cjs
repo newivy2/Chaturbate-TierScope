@@ -79,7 +79,7 @@ const source=instrument(prepareSource(fs.readFileSync(path.join(__dirname,'../ti
   const card=page.locator('#tools-current-card');
   assert.equal(await card.locator('#tools-compare-previous').textContent(),'Compare with previous');
   assert.equal(await card.locator('#tools-compare-live').textContent(),'Compare all live sessions');
-  assert.equal(await card.locator('#tools-compare-last24h').textContent(),'Compare last 24h sessions');
+  assert.equal(await card.locator('#tools-compare-last24h').textContent(),'Compare saved timeline');
   assert.equal(await card.locator('#tools-compare-background').textContent(),'Compare without watching');
   assert.equal(calls.length,0,'opening Library adds no background scan');
   await start('https://invalid.test/room/');assert.equal(await page.locator('#tools-background-room').evaluate(e=>e.validity.valid),false);

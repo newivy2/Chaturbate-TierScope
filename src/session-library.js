@@ -40,9 +40,13 @@ export function librarySessionKey(archive) {
 // 0: unchanged; null: different or conflicting recordings, keep separately.
 export function compareLibrarySessions(existing, incoming) {
     if (librarySessionKey(existing) !== librarySessionKey(incoming)) return null;
-    if (libraryIdentity(existing) === libraryIdentity(incoming)) return 0;
     const a = existing.session, b = incoming.session, ah = a.history, bh = b.history;
     const at = ah.timestamps, bt = bh.timestamps;
+    // A grown or rolled recording cannot be an exact duplicate. Serialize
+    // only when the recorded spans and readily checked metadata match.
+    if (at.length === bt.length && at[0] === bt[0] && at.at(-1) === bt.at(-1) &&
+        a.roomTotalHigh === b.roomTotalHigh && a.pausedElapsedTime === b.pausedElapsedTime &&
+        libraryIdentity(existing) === libraryIdentity(incoming)) return 0;
     let ai = at.indexOf(bt[0]), bi = 0;
     if (ai < 0) { ai = 0; bi = bt.indexOf(at[0]); }
     if (bi < 0) {
@@ -53,8 +57,8 @@ export function compareLibrarySessions(existing, incoming) {
     } else {
         const series = Object.keys(ah).filter(key => key !== 'timestamps' && key !== 'breaks');
         for (; ai < at.length && bi < bt.length; ai++, bi++) {
-            if (at[ai] !== bt[bi] || series.some(key => ah[key][ai] !== bh[key][bi]) ||
-                (ai > 0 && bi > 0 && ah.breaks[ai] !== bh.breaks[bi])) return null;
+            if (at[ai] !== bt[bi] || (ai > 0 && bi > 0 && ah.breaks[ai] !== bh.breaks[bi])) return null;
+            for (const key of series) if (ah[key][ai] !== bh[key][bi]) return null;
         }
     }
     const dominates = (left, right) => left.history.timestamps.length >= right.history.timestamps.length &&
@@ -63,6 +67,14 @@ export function compareLibrarySessions(existing, incoming) {
     const newer = dominates(b, a), older = dominates(a, b);
     if (newer && older) return b.timestamp > a.timestamp ? 1 : -1;
     return newer ? 1 : older ? -1 : null;
+}
+
+function findLibraryMatch(entries, archive) {
+    for (let index = 0; index < entries.length; index++) {
+        const entry = entries[index], order = compareLibrarySessions(entry.archive, archive);
+        if (order !== null) return {entry, index, order};
+    }
+    return null;
 }
 
 // One reader belongs to one open Library. Always re-read keys/raw values so a
@@ -121,10 +133,11 @@ export function readSessionLibrary(cache = null) {
             // frozen recording data can be shared with a later read.
             const entry = { id, ...data, records: [{ key, value: raw }] };
             const sessionKey = librarySessionKey(entry.archive), siblings = sessions.get(sessionKey) || [];
-            const previous = siblings.find(other => compareLibrarySessions(other.archive, entry.archive) !== null);
-            if (previous) {
+            const match = findLibraryMatch(siblings, entry.archive);
+            if (match) {
+                const previous = match.entry;
                 const records = previous.records.concat(entry.records), addedAt = Math.min(previous.addedAt, entry.addedAt);
-                if (compareLibrarySessions(previous.archive, entry.archive) === 1) Object.assign(previous, entry);
+                if (match.order === 1) Object.assign(previous, entry);
                 previous.records = records; previous.addedAt = addedAt;
             } else { entries.push(entry); siblings.push(entry); sessions.set(sessionKey, siblings); }
         } catch (error) { if (cache) cache.delete(key); damaged.push(key); }
@@ -134,15 +147,18 @@ export function readSessionLibrary(cache = null) {
 }
 
 export function planLibraryAdditions(incoming, library = readSessionLibrary()) {
+    return planLibraryChanges(incoming, library).writes;
+}
+
+function planLibraryChanges(incoming, library) {
     const limits = readLibraryLimits();
     if (library.unavailable && library.unavailable.length) throw new Error('Some library records could not be read. Refresh the list before saving more sessions.');
-    const entries = library.entries.slice(), writes = [];
+    const entries = library.entries.slice(), writes = [], unchangedIds = [];
     let bytes = library.bytes;
     for (const entry of incoming) {
         const archive = validateSessionFile(entry.archive);
-        const index = entries.findIndex(saved => compareLibrarySessions(saved.archive, archive) !== null);
-        const previous = index >= 0 ? entries[index] : null;
-        if (previous && compareLibrarySessions(previous.archive, archive) !== 1) continue;
+        const match = findLibraryMatch(entries, archive), previous = match?.entry;
+        if (match && match.order !== 1) { unchangedIds.push(previous.id); continue; }
         const title = previous ? previous.title : libraryTitle(entry.title || archive.room);
         const metadata = libraryMetadata(previous || entry);
         const id = makeStorageId();
@@ -157,12 +173,12 @@ export function planLibraryAdditions(incoming, library = readSessionLibrary()) {
         bytes += new Blob([raw]).size;
         writes.push({ key, value: raw, id, updated: !!previous, replaces: previous ? previous.records : [] });
         const next = { id, title, ...metadata, lineage, addedAt, archive, records: [{ key, value: raw }] };
-        if (previous) entries[index] = next; else entries.push(next);
+        if (match) entries[match.index] = next; else entries.push(next);
     }
     if (library.count - library.entries.length + entries.length > limits.maxSessions || bytes > limits.maxMegabytes * LIBRARY_MEGABYTE) {
         throw new Error('Library full (' + limits.maxSessions.toLocaleString() + ' sessions / ' + limits.maxMegabytes + ' MB). Raise Storage limits or export and remove sessions before saving more. Updates also need temporary space.');
     }
-    return writes;
+    return {writes, unchangedIds};
 }
 
 export function finalizeLibraryWrites(writes) {
@@ -173,10 +189,9 @@ export function finalizeLibraryWrites(writes) {
 }
 
 export function keepSessionInLibrary(archive, title = '', reader = null) {
-    const library = reader ? reader.read() : readSessionLibrary(), clean = validateSessionFile(archive);
-    const writes = planLibraryAdditions([{ archive: clean, title }], library);
-    if (!writes.length) return { added: false, updated: false,
-        id: library.entries.find(entry => compareLibrarySessions(entry.archive, clean) !== null).id };
+    const library = reader ? reader.read() : readSessionLibrary();
+    const {writes, unchangedIds} = planLibraryChanges([{archive, title}], library);
+    if (!writes.length) return {added: false, updated: false, id: unchangedIds[0]};
     function unchangedSource() {
         for (const old of writes[0].replaces) if (GM_getValue(old.key, undefined) !== old.value) {
             throw new Error('This session changed in another tab. Refresh or retry keeping it.');

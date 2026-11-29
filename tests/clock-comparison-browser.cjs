@@ -43,8 +43,8 @@ const source = prepareSource(fs.readFileSync(path.join(__dirname, '../tierscope.
   const count=()=>page.locator('#tools-chart-inspection tbody tr td').first().textContent();
   const key=async name=>{await page.locator('#tools-analysis-chart').focus();await page.keyboard.press(name);};
   const mode=async value=>{await page.selectOption('#tools-compare-axis',value);};
-  assert.equal(await page.locator('#tools-compare-axis').inputValue(),'elapsed');assert(await page.locator('#tools-shared-length').isChecked());
-  await page.uncheck('#tools-shared-length');const fullReport=await report();await page.check('#tools-shared-length');
+  assert.equal(await page.locator('#tools-compare-axis').inputValue(),'elapsed');assert(!(await page.locator('#tools-shared-length').isChecked()));
+  const fullReport=await report();await page.check('#tools-shared-length');
   await mode('clock');assert.equal(await report(),fullReport,'clock statistics use full recordings');
   assert(await page.locator('#tools-shared-length').isDisabled());assert(await page.locator('#tools-shared-length').isChecked());
   assert.match(await page.locator('#tools-compare-axis-hint').textContent(),/America\/Sao_Paulo/);

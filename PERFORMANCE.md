@@ -198,3 +198,28 @@ Larger libraries still require synchronous validation, grouping and serializatio
 The fixture uses synthetic aggregate data and in-memory GM storage, excluding Tampermonkey's storage bridge, actual website activity, input scheduling and paint/compositing. CPU throttling is not a particular device. Heap observations are not peak process memory or a leak proof. Timing is informational, without machine-dependent CI gates.
 
 Reproduce with `TIERSCOPE_BENCH_CAPACITY=1 TIERSCOPE_BENCH_ROUNDS=3 npm run test:library-performance`; add `TIERSCOPE_CPU_THROTTLE=4` for the slowed run. Existing benchmark datasets and modes are unchanged.
+
+## Live scan responsiveness — 3.33.0-beta.3
+
+The stable 3.33.0 script uses the same code measured here.
+
+The successful API scan fixture starts with 10,000 retained samples, an expanded panel, and 5,000 registered viewers plus the owner per response. The Library is closed and automatic keeping is off. Each row compares 15 scans per build, across three fresh Chromium pages with one warm-up scan per page. Build order alternates between rounds. The extra records are eight existing same-room tab records of 10,000 samples each. They exercise saved-session inspection without adding any API requests.
+
+| Scan fixture | Median scan, beta.2 → beta.3 | Median main-thread long task | Longest observed task |
+| --- | ---: | ---: | ---: |
+| Normal CPU | 25.0 → 17.9 ms | None in either build | — |
+| 4× CPU slowdown | 111.9 → 72.2 ms | 98 → 63 ms | 180 → 113 ms |
+| 4× CPU slowdown, eight extra records | 288.6 → 103.7 ms | 266 → 86 ms | 495 → 118 ms |
+
+Chromium reports tasks of at least 50 ms. Both builds still hit that threshold on all 15 scans in each throttled case. The fixture uses a mocked successful response and in-memory GM storage. It excludes the Tampermonkey storage bridge, the live site's own work, and time to paint or respond to an input. Heap samples in the fixture include transient allocations and vary with garbage collection.
+
+An accepted scan previously enumerated and inspected saved records twice before writing. It now does this once and remembers the ranking and validation results for exact, unchanged stored text. Writes still use separate per-tab keys. Each inspection rereads the current keys and values and checks the room generation and expiration. Changed records are validated again. The cache holds text and metadata for up to 32 records and 4 Mi UTF-16 code units from the last inspected room, without retaining decoded sample arrays. Legacy records containing viewer names are excluded from that cache.
+
+The expanded panel now skips copying and freezing history it already draws in its sparklines. The API parser and sample acceptance build fewer temporary arrays. These changes use the same sample validation and recording limits.
+
+### Remaining costs
+
+- **Automatic keeping.** A separate 4× Library fixture with 36 recordings of 10,000 samples reduced the median repeat checkpoint from 282.4 to 109.3 ms by removing repeated validation and comparisons of the incoming recording. The first checkpoint remained about one second in both builds. It still reads and validates the Library to enforce capacity and verifies writes against concurrent tabs. Incrementally validating large libraries across browser tasks is the next candidate for first-save responsiveness.
+- **Open comparisons.** A scan can refresh an open Library. Large comparisons still recalculate statistics or rebuild plotted data on an update, including data from unchanged recordings. Per-record reuse and batching refreshes merit a separate profile with Library open. The fixture above measures scans with Library closed.
+
+Run `npm run test:scan-performance` to repeat the live scan fixture. Set `TIERSCOPE_SOURCE` to a previous generated userscript for comparison, `TIERSCOPE_CPU_THROTTLE=4` for simulated slowdown, and `TIERSCOPE_BENCH_SIBLINGS=8` for the extra records. For the separate automatic-keeping check, use `TIERSCOPE_BENCH_AUTOMATIC=1 TIERSCOPE_BENCH_ROUNDS=3 TIERSCOPE_CPU_THROTTLE=4 npm run test:library-performance`.

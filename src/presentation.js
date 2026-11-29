@@ -12,7 +12,9 @@ export function updateDisplay() {
 }
 export function renderDisplayFrame(frame) {
     presentationEffects.refreshOptions();
-    paintPanelFrame(buildPanelDisplayModel(frame));
+    // Only the compact panel consumes the model's history. Expanded sparklines
+    // are rendered separately, so copying their full history here is redundant.
+    paintPanelFrame(buildPanelDisplayModel(frame, {includeHistory: runtime.isMinimized}));
 }
 
 export function updateTrendDisplay() {

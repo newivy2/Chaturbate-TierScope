@@ -12,7 +12,7 @@ import { leavePlayback } from './replay.js';
 import { runtime } from './runtime.js';
 import { noteSessionSave } from './session-health.js';
 import { getEffectiveScanIntervalSeconds } from './session-selectors.js';
-import { getRoomEpoch, getSessionWriteStatus, inspectStoredSession, writeSessionRecord } from './storage.js';
+import { getRoomEpoch, inspectStoredSession, writeSessionRecord } from './storage.js';
 import { log } from './utils.js';
 
 export function restoreSessionState(data) {
@@ -25,13 +25,14 @@ export function restoreSessionState(data) {
 export function saveSession(model, flushLibrary = false) {
     if (!model || model === 'unknown') return;
     try {
-        var result = getSessionWriteStatus(model);
-        if (result.status === 'ready') {
+        var savedAt = null;
+        var result = writeSessionRecord(model, () => {
             prepareSessionHighsForSave();
-            var saveData = {
+            savedAt = Date.now();
+            return {
                 schemaVersion: runtime.STORAGE_SCHEMA_VERSION,
                 producerVersion: runtime.TIERSCOPE_VERSION,
-                timestamp: Date.now(),
+                timestamp: savedAt,
                 history: runtime.history,
                 tierHighTimes: runtime.tierHighTimes,
                 withTokensHighTime: runtime.withTokensHighTime,
@@ -58,8 +59,7 @@ export function saveSession(model, flushLibrary = false) {
                 trendComparisonMode: runtime.trendComparisonMode,
                 autoTrendEscalation: runtime.autoTrendEscalation
             };
-            result = writeSessionRecord(model, saveData);
-        }
+        });
         if (result.status === 'reset') {
             runtime.sessionStorageNotice = result.message;
             updateAcquisitionStatus();
@@ -76,7 +76,7 @@ export function saveSession(model, flushLibrary = false) {
         return {status: 'failed', error: e.message || String(e)};
     } finally {
         keepFavoriteSession(model, flushLibrary);
-        publishLiveModelSource(result?.status === 'saved' ? saveData.timestamp : null);
+        publishLiveModelSource(result?.status === 'saved' ? savedAt : null);
         try { updateAcquisitionStatus(); refreshPanelOptions(); }
         catch (error) { log('Save feedback unavailable: ' + error.message); }
     }

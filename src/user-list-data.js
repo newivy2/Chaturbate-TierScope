@@ -1,6 +1,7 @@
 export function parseGetChatUserListResponse(text) {
-    if (typeof text !== 'string' || !text.trim()) throw new Error('Empty API response');
-    var parts = text.trim().split(',');
+    var trimmed = typeof text === 'string' ? text.trim() : '';
+    if (!trimmed) throw new Error('Empty API response');
+    var parts = trimmed.split(',');
     if (!/^\d+$/.test(parts[0])) throw new Error('Invalid API anonymous count');
     var anonymousCount = Number(parts[0]);
     if (!Number.isSafeInteger(anonymousCount)) throw new Error('Unsafe API anonymous count');
@@ -16,10 +17,12 @@ export function parseGetChatUserListResponse(text) {
     var parsedUsers = [];
     var unknownClasses = Object.create(null);
     var unknownGenders = Object.create(null);
+    var usernamePattern = /^[A-Za-z0-9_-]{2,30}$/;
+    var fieldPattern = /^[^\s|,<>\x00-\x1f]+$/;
     for (var i = firstUser; i < parts.length; i++) {
         var fields = parts[i].split('|');
-        if (fields.length !== 4 || !/^[A-Za-z0-9_-]{2,30}$/.test(fields[0]) ||
-            fields.slice(1).some(function(field) { return !/^[^\s|,<>\x00-\x1f]+$/.test(field); })) {
+        if (fields.length !== 4 || !usernamePattern.test(fields[0]) ||
+            !fieldPattern.test(fields[1]) || !fieldPattern.test(fields[2]) || !fieldPattern.test(fields[3])) {
             throw new Error('Malformed API record at index ' + i);
         }
         var username = fields[0];

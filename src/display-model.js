@@ -14,7 +14,7 @@ export function buildLiveDisplayFrame() {
     return runtime.restoredDisplayFrame || liveDisplayData(runtime, Object.keys(runtime.TIERS));
 }
 
-export function buildPanelDisplayModel(frame) {
+export function buildPanelDisplayModel(frame, {includeHistory = true} = {}) {
     const displayHighs = {};
     const highlights = {...((frame.isPlayback || frame.isRestored) ? frame.playbackNewHighTiers : runtime.newHighTiers)};
     if (runtime.highMode === 'ath') for (const key of Object.keys(highlights)) delete highlights[key];
@@ -35,7 +35,7 @@ export function buildPanelDisplayModel(frame) {
     if (runtime.highMode !== 'ath' && frame.fullRoomTotal > 0 && frame.fullRoomTotal >= frame.roomTotalHigh) highlights.roomTotal = true;
     return freezeRecordingData({counts: {...frame.counts}, genderCounts: frame.genderCounts ? {...frame.genderCounts} : null, total: frame.total, withTokens: frame.withTokens,
         anonymousCount: frame.anonymousCount, fullRoomTotal: frame.fullRoomTotal, roomTotalHigh: frame.roomTotalHigh,
-        history: captureDisplayHistory(frame.history), historyEndIndex: frame.historyEndIndex,
+        history: includeHistory ? captureDisplayHistory(frame.history) : null, historyEndIndex: frame.historyEndIndex,
         isPlayback: frame.isPlayback === true, isRestored: frame.isRestored === true,
         displayHighs, highlights, stopped: runtime.isStopped, minimized: runtime.isMinimized,
         replayRoom: frame.isPlayback && runtime.playback && runtime.playback.archive ? runtime.playback.archive.room : '',

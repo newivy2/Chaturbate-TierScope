@@ -97,6 +97,17 @@ export function comparisonOpacity(rank) {
     return minimum + (1 - minimum) * remaining;
 }
 
+// Saved comparisons separate the newest session from earlier recordings,
+// which start at 75% and reach 25% at the thirtieth colored session. When an
+// older ongoing session is present, the newest saved session also starts at 75%.
+/** @param {number} rank @param {0 | 1} [fadeStartRank] */
+export function savedComparisonOpacity(rank, fadeStartRank = 1) {
+    if (rank < fadeStartRank) return 1;
+    if (rank >= COMPARISON_FOREGROUND_COUNT) return COMPARISON_BACKGROUND_OPACITY;
+    const remaining = (COMPARISON_FOREGROUND_COUNT - 1 - rank) / (COMPARISON_FOREGROUND_COUNT - 1 - fadeStartRank);
+    return 0.25 + 0.5 * remaining;
+}
+
 /** @param {InspectionSeries[]} series @param {number[]} [rankTimes] */
 export function comparisonSeriesOrder(series, rankTimes) {
     const at = index => Number.isFinite(rankTimes?.[index]) ? rankTimes[index] : series[index].timestamps[0] ?? -Infinity;

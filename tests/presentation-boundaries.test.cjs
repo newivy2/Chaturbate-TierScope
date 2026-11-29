@@ -5,6 +5,11 @@ const clean = value => JSON.parse(JSON.stringify(value));
 const instrumented = source.replace('downloadTrackingReport: downloadTrackingReport,', `
   __display: {runtime, switchHighPreference, buildLiveDisplayFrame, buildPanelDisplayModel, buildTrendDisplayModel,
     paintPanelFrame, renderTrendDisplay, acceptRoomSnapshot, commitAcceptedSample, getPlaybackFrame,
+    renderWithCaptureCount(frame) {
+      const original = captureDisplayHistory; let captures = 0;
+      captureDisplayHistory = history => {captures++; return original(history);};
+      try {renderDisplayFrame(frame); return captures;} finally {captureDisplayHistory = original;}
+    },
     snapshot: () => Object.fromEntries(LIVE_SESSION_FIELDS.map(key => [key,
       key === 'users' ? Array.from(runtime.users.values()) : runtime[key]]))},
   downloadTrackingReport: downloadTrackingReport,`);
@@ -51,6 +56,24 @@ test('room high is accepted with the sample, including DOM totals below observed
   const before = clean(h.d.snapshot());
   h.advance(60000); h.t.updateDisplay(); h.t.updateDisplay(); h.t.updateTrendDisplay();
   assert.deepEqual(clean(h.d.snapshot()), before, 'repainting cannot set or redate a high');
+});
+
+test('expanded presentation skips unused history copies while compact and default models retain immutable snapshots', async () => {
+  const h = setup(); await scan(h, 3);
+  if (h.d.runtime.isMinimized) h.t.toggleView();
+  assert.equal(h.d.runtime.isMinimized, false);
+  const frame = h.d.buildLiveDisplayFrame();
+  assert.equal(h.d.renderWithCaptureCount(frame), 0, 'expanded rendering does not capture unused compact chart data');
+  const expanded = h.d.buildPanelDisplayModel(frame, {includeHistory: false});
+  assertFrozen(expanded); assert.equal(expanded.history, null);
+  h.d.paintPanelFrame(expanded); assert.equal(h.e('count-red').textContent, '3');
+  const snapshot = h.d.buildPanelDisplayModel(frame);
+  assertFrozen(snapshot); assert.deepEqual(clean(snapshot.history.red), [3]);
+  h.t.toggleView(); assert.equal(h.d.runtime.isMinimized, true);
+  assert.equal(h.d.renderWithCaptureCount(frame), 1, 'compact rendering still captures its required chart data');
+  h.advance(60000); await scan(h, 7);
+  assert.deepEqual(clean(snapshot.history.red), [3], 'default snapshots remain isolated from later samples');
+  assert.throws(() => snapshot.history.red.push(999), {name: 'TypeError'});
 });
 
 test('replay presentation stays on its captured recording while scans keep advancing live data', async () => {

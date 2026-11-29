@@ -3,7 +3,7 @@ import { CHART_RANGES } from './chart-ranges.js';
 import { freezeRecordingData } from './immutable-data.js';
 import { buildLiveModelSeries } from './live-model-chart-data.js';
 import { readLiveModelSources } from './live-model-sources.js';
-import { RECENT_COMPARISON_MS, buildRecentComparisonStyles, selectRecentComparisonEntries } from './recent-comparison-data.js';
+import { buildRecentComparisonStyles, selectRecentComparisonEntries } from './recent-comparison-data.js';
 import { ANALYSIS_METRICS } from './session-analysis.js';
 import { compareLibrarySessions } from './session-library.js';
 import { toolNode as node, toolButton as button } from './tools-view-helpers.js';
@@ -13,7 +13,7 @@ const READ_INTERVAL_MS = 10000, WINDOW_INTERVAL_MS = 30000, REPORT_PAGE_SIZE = 2
 export function createRecentComparisonState() {
     return {frozen: false, frozenAt: 0, displayAt: 0, entries: [], snapshots: new Map(), inputSources: new Map(),
         loaded: false, attemptedAt: null, revision: 0, notice: '', page: 0, chartState: null, chartIds: [],
-        chartSources: [], hiddenSources: new Set(), hiddenSourceEntries: new Map(), windowMs: RECENT_COMPARISON_MS, chartWindowMs: RECENT_COMPARISON_MS,
+        chartSources: [], hiddenSources: new Set(), hiddenSourceEntries: new Map(), windowMs: Infinity, chartWindowMs: Infinity,
         liveSources: [], liveRevision: 0, liveSignature: '', liveNotice: '', liveAttemptedAt: null};
 }
 
@@ -40,7 +40,7 @@ function sameSource(left, right) {
 // included; neither Library filters nor a model/session count cap apply here.
 export function renderRecentComparison(parent, {readEntries, getMetric, metricControl, currentRoom = '', readSources = readLiveModelSources, state = createRecentComparisonState()}) {
     const root = node(parent, 'section'); root.id = 'tools-recent-comparison';
-    node(root, 'h3', 'Saved comparison · all models');
+    node(root, 'h3', 'Saved timeline · all models');
     node(root, 'p', 'All saved models with samples in the selected range. Library filters do not apply.', 'tools-muted');
     const controls = node(root, 'div', undefined, 'tools-actions');
     const freeze = button(controls, '', () => {

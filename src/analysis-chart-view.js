@@ -1,5 +1,5 @@
 import { buildClockPlot, inspectClockSample } from './analysis-clock-data.js';
-import { ANALYSIS_LINE_PAGE_SIZE, COMPARISON_BACKGROUND_OPACITY, COMPARISON_FOREGROUND_COUNT, comparisonLabel, comparisonLineColor, comparisonOpacity, comparisonSeriesOrder, analysisSampleIndex, buildAnalysisPlot, inspectAnalysisSample, visibleAnalysisWindow, zoomAnalysisWindow } from './analysis-chart-data.js';
+import { ANALYSIS_LINE_PAGE_SIZE, COMPARISON_BACKGROUND_OPACITY, COMPARISON_FOREGROUND_COUNT, comparisonLabel, comparisonLineColor, comparisonOpacity, savedComparisonOpacity, comparisonSeriesOrder, analysisSampleIndex, buildAnalysisPlot, inspectAnalysisSample, visibleAnalysisWindow, zoomAnalysisWindow } from './analysis-chart-data.js';
 import { toolNode as node, toolButton as button } from './tools-view-helpers.js';
 
 // Receives snapshots of analysis values, not live/playback owners or archives.
@@ -59,7 +59,10 @@ export function renderAnalysisChart(parent, series, labels, axisMs, metricLabel,
             if (axisMode === 'live') return config.colorIndices?.[index] ?? index;
             return rank + Number(reservePink);
         });
-        opacities = ranks.map((rank, index) => trackedSeries[index] ? 1 : comparisonOpacity(rank));
+        const savedAxis = axisMode === 'elapsed' || axisMode === 'clock';
+        const savedFadeStart = trackedSeries.includes(true) && !trackedSeries[newest] ? 0 : 1;
+        opacities = ranks.map((rank, index) => trackedSeries[index] ? 1 :
+            savedAxis ? savedComparisonOpacity(rank, savedFadeStart) : comparisonOpacity(rank));
     }
     refreshSeriesStyling();
     const legendLabels = new Map(), rows = new Map();

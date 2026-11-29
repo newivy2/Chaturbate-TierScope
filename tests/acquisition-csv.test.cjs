@@ -4,7 +4,8 @@ const {harness,source}=require('./helpers/harness.cjs');
 
 test('API parser rejects invalid totals, malformed records, duplicate usernames and unsafe numbers',()=>{
   const h=harness(),parse=h.api.parseGetChatUserListResponse;
-  for(const input of ['', '-1', '9007199254740992','5,user|m','5,user|m|f|0,USER|g|m|0','5,<script>|m|f|0']) assert.throws(()=>parse(input));
+  for(const input of ['', '-1', '9007199254740992','5,user|m','5,user|m|f|0,USER|g|m|0','5,<script>|m|f|0',
+    '5,user||f|0','5,user|m|f f|0','5,user|m|f|<0']) assert.throws(()=>parse(input));
   const result=parse('5,testroom|o|f|0,moduser|m|m|0,unknown|newclass|x|0');
   assert.equal(result.registeredCount,3);assert.equal(result.totalUsers,8);
   assert.equal(result.users[0].isOwner,true);assert.equal(result.users[1].tier,'red');

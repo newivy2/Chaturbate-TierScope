@@ -91,12 +91,13 @@ const source=instrument(prepareSource(fs.readFileSync(path.join(__dirname,'../ti
   const savedBefore=await page.evaluate(()=>ViewerTracker.__expanded.saved()),liveBefore=await page.evaluate(()=>ViewerTracker.__expanded.state());
   await page.click('#btn-control-library');
   assert.equal(await page.locator('#tools-compare-live').textContent(),'Compare all live sessions');
-  assert.equal(await page.locator('#tools-compare-last24h').textContent(),'Compare last 24h sessions');
+  assert.equal(await page.locator('#tools-compare-last24h').textContent(),'Compare saved timeline');
   await page.screenshot({path:'/tmp/tierscope-current-session-shortcuts-'+engine+'.png'});
   await page.click('#tools-compare-live');assert.equal(await page.locator('[data-tools-tab=compare]').getAttribute('aria-pressed'),'true');
+  assert.equal(await page.locator('#tools-live-window').inputValue(),'Infinity','Live starts at Full range');
   assert.match(await page.locator('#tools-live-status').textContent(),/40 models selected/);
   await page.click('[data-tools-tab=library]');await page.click('#tools-compare-last24h');
-  assert.equal(await page.locator('#tools-recent-range').inputValue(),'86400000','Current Live shortcut opens the full 24-hour saved-session view');
+  assert.equal(await page.locator('#tools-recent-range').inputValue(),'Infinity','Current Live shortcut opens the full saved timeline');
   await page.click('#tools-compare-saved');
   const picker=async()=>page.locator('#tools-recording-picker').evaluate(element=>element.open=true);
   const screenshot=async kind=>{await page.locator('#tools-content').evaluate(element=>element.scrollTop=0);
@@ -141,7 +142,7 @@ const source=instrument(prepareSource(fs.readFileSync(path.join(__dirname,'../ti
   assert.equal(await page.locator('#tools-live-samples tbody tr').count(),40,'finding a model never filters the comparison');await page.fill('#tools-live-search','');
   await page.locator('#tools-live-chooser').evaluate(element=>element.open=false);await screenshot('live');
 
-  async function assertGlobalRecent(expected=62){
+  async function assertGlobalRecent(expected=64){
    assert.match(await page.locator('#tools-recent-status').textContent(),new RegExp('\\b'+expected+' sessions'));
    const found=[];
    while(await page.locator('#tools-recent-previous').isEnabled())await page.click('#tools-recent-previous');
@@ -149,10 +150,11 @@ const source=instrument(prepareSource(fs.readFileSync(path.join(__dirname,'../ti
     if(await page.locator('#tools-recent-next').isDisabled())break;await page.click('#tools-recent-next');}while(true);
    assert.equal(found.length,expected);
    for(const room of ['alpha_model','beta_model','gamma_model','cross_day_model','boundary_model'])assert(found.includes(room),room+' is included globally');
-   for(const room of ['old_only_model','future_only_model','enclosing_model'])assert(!found.includes(room),room+' has no accepted sample in the rolling window');
+   for(const room of ['old_only_model','enclosing_model'])assert(found.includes(room),room+' has a saved sample older than 24 hours');
+   assert(!found.includes('future_only_model'),'Full range excludes future-only recordings');
    assert.equal(await page.locator('#tools-chart-inspection tbody tr').count(),30);
   }
-  // Last24h ignores Saved filters and includes sessions that started before the window.
+  // Saved timeline ignores Saved filters and starts at Full range.
   await page.click('#tools-compare-saved');await picker();await page.selectOption('#tools-analysis-model','alpha_model');await page.fill('#tools-analysis-search','No matching recording');
   await page.click('#tools-compare-recent');await assertGlobalRecent();
   await page.click('[data-tools-tab=library]');await openLibraryBook(page);await page.selectOption('#tools-library-model','alpha_model');
@@ -164,9 +166,9 @@ const source=instrument(prepareSource(fs.readFileSync(path.join(__dirname,'../ti
   await page.click('[data-tools-tab=library]');await openLibraryBook(page);await page.click('#tools-library-clear');await page.selectOption('#tools-library-model','alpha_model');
   await page.click('#tools-model-history');await page.click('#tools-history-last24h');await assertGlobalRecent();
   await page.click('#tools-recent-freeze');assert(await page.locator('#tools-recent-refresh').isDisabled());
-  await page.evaluate(()=>ViewerTracker.__expanded.addRecent());assert.match(await page.locator('#tools-recent-status').textContent(),/62 sessions/);
-  await page.click('#tools-recent-freeze');await assertGlobalRecent(63);
-  assert.match(await page.locator('#tools-recent-status').textContent(),/6 models/);
+  await page.evaluate(()=>ViewerTracker.__expanded.addRecent());assert.match(await page.locator('#tools-recent-status').textContent(),/64 sessions/);
+  await page.click('#tools-recent-freeze');await assertGlobalRecent(65);
+  assert.match(await page.locator('#tools-recent-status').textContent(),/8 models/);
   await page.selectOption('#tools-recent-range','43200000');
   assert.match(await page.locator('#tools-recent-status').textContent(),/50 sessions/,'the 12-hour preset filters actual recent samples from every model');
   await page.click('#tools-recent-metric-total');await page.click('#tools-recent-refresh');
@@ -181,8 +183,8 @@ const source=instrument(prepareSource(fs.readFileSync(path.join(__dirname,'../ti
   assert.equal(await page.locator('#tools-live-models').count(),1,'Current Live card routes directly to live models');
   await page.click('#tools-compare-recent');assert.equal(await page.locator('#tools-recent-range').inputValue(),'43200000');
   await page.click('[data-tools-tab=library]');await page.click('#tools-compare-last24h');
-  assert.equal(await page.locator('#tools-recent-range').inputValue(),'86400000','the explicit Last 24h shortcut resets the chosen preset');
-  await assertGlobalRecent(63);
+  assert.equal(await page.locator('#tools-recent-range').inputValue(),'Infinity','the Saved timeline shortcut starts a Full range comparison');
+  await assertGlobalRecent(65);
   await screenshot('recent');
   for(const bright of [false,true]){await page.locator('#dark-mode-toggle').setChecked(!bright);await page.setViewportSize({width:380,height:850});
    assert(await page.locator('#tools-content').evaluate(element=>element.scrollWidth<=element.clientWidth+1));await page.setViewportSize({width:1250,height:1050});}
@@ -211,7 +213,8 @@ const source=instrument(prepareSource(fs.readFileSync(path.join(__dirname,'../ti
   assert.equal(style.dash,'solid');assert.equal(style.opacity,1);assert.equal(style.color,'rgb(180, 35, 112)','paused current-room metadata keeps its actual ongoing session pink in the bright theme');
   assert.equal((await historicalStyle('Earlier current-model session')).dash,'dashed','a smaller same-room publisher cannot style its older recording as current');
   await page.locator('#tools-content').evaluate(element=>element.scrollTop=0);await page.screenshot({path:'/tmp/tierscope-current-history-style-'+engine+'.png'});
-  await page.click('#tools-compare-live');await page.locator('#tools-live-chooser').evaluate(element=>element.open=true);await page.click('#tools-live-select-all');
+  await page.click('#tools-compare-live');await page.locator('#tools-live-chooser').evaluate(element=>element.open=true);
+  assert(await page.locator('[data-live-room="comparison_room"] [data-live-source]').isChecked(),'the newly discovered current room joins automatically');
   await page.fill('#tools-chart-line-search','comparison_room');
   assert.equal(await page.locator('.tools-chart-legend label').count(),1,
    'Current-room chart source missing: '+JSON.stringify(await page.evaluate(()=>ViewerTracker.__expanded.sources().sources.filter(source=>source.room==='comparison_room')))+'\n'+await page.locator('#tools-live-models').innerText());
@@ -242,17 +245,20 @@ const source=instrument(prepareSource(fs.readFileSync(path.join(__dirname,'../ti
    legend:[...document.querySelectorAll('.tools-chart-legend input')].map(element=>[element.dataset.analysisSeries,element.checked]),
    metric:document.querySelector('.tools-metric-strip [aria-checked=true]')?.id
   }));}
+  function rememberCompactControls(){
+   return page.evaluate(()=>{
+    window.compactCanvas=document.getElementById('tools-analysis-chart');
+    window.compactControls=[...document.querySelectorAll('.tools-comparison-mode,.tools-metric-strip,#tools-live-window,#tools-recent-range,#tools-compare-axis,#tools-shared-length,#tools-recording-picker,#tools-live-chooser,#tools-chart-lines,.tools-chart-legend')]
+     .map(element=>({element,parent:element.parentElement}));
+   });
+  }
   async function chooseChart(query){
    await page.fill('#tools-chart-line-search',query);
    assert.equal(await page.locator('.tools-chart-legend input').count(),1);
    await page.locator('.tools-chart-legend input').uncheck();
    await page.locator('#tools-analysis-chart').focus();await page.keyboard.press('End');await page.click('#tools-chart-zoom-in');
    assert.match(await page.locator('#tools-chart-inspection caption').textContent(),/pinned/);
-   await page.evaluate(()=>{
-    window.compactCanvas=document.getElementById('tools-analysis-chart');
-    window.compactControls=[...document.querySelectorAll('.tools-comparison-mode,.tools-metric-strip,#tools-live-window,#tools-recent-range,#tools-compare-axis,#tools-shared-length')]
-     .map(element=>({element,parent:element.parentElement}));
-   });
+   await rememberCompactControls();
    return captureChart();
   }
   async function toggleCompact(enabled){
@@ -277,8 +283,8 @@ const source=instrument(prepareSource(fs.readFileSync(path.join(__dirname,'../ti
    assert(await page.evaluate(()=>window.compactCanvas===document.getElementById('tools-analysis-chart')),reason+': the existing canvas is retained');
    assert.deepEqual(await captureChart(),before,reason+': hidden lines, zoom, cursor and metric stay intact');
    assert(await page.locator('#tools-analysis-chart').isVisible());assert(await page.locator('#tools-compact-status').isVisible());
-   for(const selector of ['#tierscope-session-tools nav','.tools-chart-legend'])
-    assert(!(await page.locator(selector).isVisible()),reason+': analysis controls are hidden');
+   assert(!(await page.locator('#tierscope-session-tools nav').isVisible()),reason+': Library navigation is hidden');
+   assert(await page.locator('.tools-chart-legend').isVisible(),reason+': line choices are reachable by scrolling');
    assert(await page.locator('.tools-metric-strip').isVisible(),reason+': tier selection stays visible');
    for(const selector of ['#tools-compare-saved','#tools-compare-live','#tools-compare-recent'])
     assert(await page.locator(selector).isVisible(),reason+': comparison shortcuts remain reachable');
@@ -301,6 +307,10 @@ const source=instrument(prepareSource(fs.readFileSync(path.join(__dirname,'../ti
   await opacity(75);await page.waitForFunction(()=>document.getElementById('tools-opacity-slider').value==='75');
   await toggleCompact(true);await resized(1);
   await assertDefaultPlot('Saved comparison minimizes');
+  await page.waitForFunction(()=>document.activeElement?.id==='tools-analysis-chart');
+  assert(await page.locator('#tools-recording-picker').evaluate(picker=>
+   picker.getBoundingClientRect().bottom<=document.getElementById('tools-analysis-chart').getBoundingClientRect().top),
+   'the Saved picker is above the focused chart');
   assert.equal(await page.locator('#tools-opacity-slider').inputValue(),'95','compact appearance starts independently of the full Library');
   await assertCompactChart(savedCompact,'Saved comparison minimizes');
   await page.click('#tools-metric-withTokens');
@@ -333,6 +343,12 @@ const source=instrument(prepareSource(fs.readFileSync(path.join(__dirname,'../ti
   assert.match(await page.locator('#tools-analysis-chart').getAttribute('aria-label'),/real elapsed time/);
   await toggleCompact(false);assert.equal(await page.locator('#tools-compare-axis').inputValue(),'elapsed');
   await toggleCompact(true);await assertDefaultPlot('Saved comparison opens again');
+  await page.locator('#tools-recording-picker > summary').click();
+  await page.getByRole('button',{name:'Remove C',exact:true}).click();
+  assert.equal(await page.locator('#tools-compare-slots').textContent(),'59 sessions selected');
+  await page.click('#tools-compare-add');
+  assert.equal(await page.locator('#tools-compare-slots').textContent(),'60 sessions selected');
+  assert.equal(await library.getAttribute('data-chart-only'),'true','adding and removing saved sessions keeps Chart only open');
   for(const mode of ['live','recent','saved']){
    await page.click('#tools-compare-'+mode);
    await page.waitForFunction(mode=>document.getElementById('tierscope-session-tools').dataset.chartOnly==='true'&&
@@ -361,11 +377,14 @@ const source=instrument(prepareSource(fs.readFileSync(path.join(__dirname,'../ti
   assert.equal(await library.getAttribute('data-chart-only'),'true');assert.equal(await page.locator('#tools-recent-range').inputValue(),'14400000');
   assert.match(await page.locator('#tools-compact-status').textContent(),/frozen/i);
   assert(!(await page.locator('.tools-chart-legend input').isChecked()),'narrowing a frozen Recent range retains the hidden session');
+  const timelineLine=page.locator('.tools-chart-legend input');
+  await timelineLine.check();assert(await timelineLine.isChecked(),'the Saved timeline legend selects a line in Chart only');
+  await timelineLine.uncheck();
   assert.doesNotMatch(await page.locator('#tools-chart-inspection caption').textContent(),/pinned/,'an intentional preset resets inspection and zoom');
   await page.selectOption('#tools-recent-range','86400000');
   assert(!(await page.locator('.tools-chart-legend input').isChecked()));
   await page.locator('#tools-analysis-chart').focus();await page.keyboard.press('End');
-  recentCompact=await captureChart();await page.evaluate(()=>{window.compactCanvas=document.getElementById('tools-analysis-chart');});
+  recentCompact=await captureChart();await rememberCompactControls();
   await page.evaluate(()=>{window.testNow+=30000;ViewerTracker.__expanded.addCompactRecent();ViewerTracker.__expanded.refreshTools();});
   await assertCompactChart(recentCompact,'Frozen Recent chart ignores incoming saved data');
   await toggleCompact(false);assert.deepEqual(await captureChart(),recentCompact);
@@ -385,7 +404,7 @@ const source=instrument(prepareSource(fs.readFileSync(path.join(__dirname,'../ti
   // requestAnimationFrame. Observe the completed layout, as with resizing below.
   await page.evaluate(async()=>{await new Promise(requestAnimationFrame);await new Promise(requestAnimationFrame);});
   assert.equal(await library.getAttribute('data-chart-only'),'true','a new eligible saved session preserves compact presentation during chart rebuild');
-  assert(await page.locator('#tools-analysis-chart').isVisible());assert(!(await page.locator('.tools-chart-legend').isVisible()));
+  assert(await page.locator('#tools-analysis-chart').isVisible());assert(await page.locator('.tools-chart-legend').isVisible());
   const topologyAfter=await captureChart();
   assert.equal(topologyAfter.range,topologyBefore.range);assert.equal(topologyAfter.cursor,topologyBefore.cursor);
   assert.equal(topologyAfter.metric,topologyBefore.metric);assert.equal(topologyAfter.legend[0][1],false,'the existing model remains hidden after its chart index changes');
@@ -476,12 +495,18 @@ const source=instrument(prepareSource(fs.readFileSync(path.join(__dirname,'../ti
   await page.screenshot({path:'/tmp/tierscope-chart-only-short-'+engine+'.png'});
   await page.setViewportSize({width:1250,height:1050});await toggleCompact(false);
   await toggleCompact(true);
-  await page.locator('#tools-live-clear').evaluate(element=>element.click());
-  await page.waitForFunction(()=>document.getElementById('tierscope-session-tools').dataset.chartOnly==='false');
-  assert.equal(await page.locator('#tools-analysis-chart').count(),0);assert(await page.locator('#tools-chart-only').isDisabled());
-  assert(await page.locator('#tierscope-session-tools nav').isVisible(),'an empty comparison restores its navigation');
-  await page.locator('#tools-live-chooser').evaluate(element=>element.open=true);await page.click('#tools-live-select-all');
-  assert(await page.locator('#tools-chart-only').isEnabled());
+  const liveChooser=page.locator('#tools-live-chooser');
+  if(!(await liveChooser.evaluate(element=>element.open)))await liveChooser.locator('summary').click();
+  const liveCheck=page.locator('[data-live-room="live_model_00"] [data-live-source]');
+  await liveCheck.uncheck();assert(!(await liveCheck.isChecked()));await liveCheck.check();
+  await page.click('#tools-live-clear');
+  assert.equal(await page.locator('#tools-analysis-chart').count(),0);assert(await page.locator('#tools-chart-only').isEnabled());
+  assert.equal(await library.getAttribute('data-chart-only'),'true','an empty Live comparison keeps its source controls in Chart only');
+  assert(!(await page.locator('#tierscope-session-tools nav').isVisible()));
+  await page.click('#tools-live-select-all');
+  await page.locator('#tools-analysis-chart').waitFor();
+  assert.equal(await library.getAttribute('data-chart-only'),'true','reselecting Live sources restores the chart in place');
+  await toggleCompact(false);
   await page.click('[data-tools-tab=library]');assert(await page.locator('#tools-chart-only').isDisabled());
   await page.click('[data-tools-tab=summary]');assert(await page.locator('#tools-chart-only').isDisabled(),'chart-only is reserved for comparison charts');
   await page.click('[data-tools-tab=compare]');await toggleCompact(true);

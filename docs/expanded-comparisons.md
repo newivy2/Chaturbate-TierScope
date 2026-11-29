@@ -1,18 +1,18 @@
-# Expanded comparisons — 3.30.0
+# Expanded comparisons
 
-This release adds an all-model **Last 24h** comparison and removes the separate session/model count limits from saved and live comparisons. It still installs as one userscript.
+Saved and live comparisons have no separate session or model count limits. **Saved timeline**, previously called **Last 24h**, opens at **Full range**.
 
 ## Open comparisons
 
-Install the [official 3.30.0 userscript](https://raw.githubusercontent.com/newivy2/TierScope/main/tierscope.user.js), then refresh your room tabs. Keep only one enabled TierScope copy.
+Install the [official userscript](https://raw.githubusercontent.com/newivy2/Chaturbate-TierScope/main/tierscope.user.js), then refresh your room tabs. Keep only one enabled TierScope copy.
 
-Open **Library → Compare** and choose **Saved sessions**, **Live models**, or **Last 24h**. The **Current Live Session** card provides **Live sessions** and **Last 24h sessions** shortcuts beside the existing comparison actions. The Sessions tab and model-history actions also provide **Last 24h · all models** shortcuts.
+Open **Library → Compare** and choose **Saved sessions**, **Live models**, or **Saved timeline**. The **Current Live Session** card provides **Compare all live sessions** and **Compare saved timeline** shortcuts beside the existing comparison actions. The Sessions tab and model-history actions also provide **Saved timeline · all models** shortcuts. Live models and Saved timeline start at **Full range** in each new Library opening.
 
-## Last 24h — all saved models
+## Saved timeline — all saved models
 
 This view always reads the complete saved Library. Model, search, favorite and date filters from other views do not restrict it.
 
-- The default window rolls from exactly 24 hours before now through now, including both endpoints. In 3.32.0, **Range** offers **15 minutes**, **1 hour**, **4 hours**, **12 hours**, **24 hours** and **Full range**. Full range includes all saved recordings with accepted samples through now and fits visible sample endpoints, including history older than a day. Each preset includes sessions with actual samples in that range and displays that portion of their histories.
+- **Full range** includes all saved recordings with accepted samples through now and fits visible sample endpoints, including history older than a day. **Range** also offers **15 minutes**, **1 hour**, **4 hours**, **12 hours** and **24 hours**. Each finite preset includes sessions with actual samples in that range and displays that portion of their histories, including both endpoints.
 - A session is included when it has at least one recorded sample inside that window. A session that started earlier is included if it contains recent samples.
 - Empty sessions, future samples and old sessions without a sample inside the window are excluded. A gap crossing the window by itself does not qualify a session.
 - All qualifying sessions appear, including separate sessions from the same model. Their audiences and histories are never added together.
@@ -24,17 +24,19 @@ Tracking indicators come from existing tab announcements, without reading more s
 
 The metric strip changes the displayed tier or total. **Freeze comparison** holds the session snapshots and end time; **Resume comparison** catches up. Tracking indicators still update while frozen. Presets remain available while frozen, using the captured saved recordings without another storage read, including expansion to Full range. The refresh button reads saved sessions again. Saved updates are checked every ten seconds while this view is open, and the rolling window advances periodically.
 
-Unchecked sessions and a selected time range stay as chosen when the rolling view updates. Compatible automatic Library replacements inherit the same visibility choice; conflicting recordings remain separate. A manually zoomed range is clamped only if it moves outside the selected rolling window. Choosing a different preset opens its full range while retaining unchecked lines. The preset stays selected across metric changes and tab navigation while Library is open; the **Last 24h sessions** shortcut opens the full day.
+Unchecked sessions and a selected time range stay as chosen when the view updates. Compatible automatic Library replacements inherit the same visibility choice; conflicting recordings remain separate. A manually zoomed range is clamped only if it moves outside the selected window. Choosing a different preset opens its full range while retaining unchecked lines. The preset stays selected across metric changes and tab navigation while Library is open; the explicit **Compare saved timeline** shortcuts return to **Full range**.
 
-Last 24h uses sessions already kept in the Library. It does not automatically keep unsaved recordings or scan additional rooms. Live models remains the view for currently open tracking tabs.
+Saved timeline uses sessions already kept in the Library. It does not automatically keep unsaved recordings or scan additional rooms. Live models remains the view for currently open tracking tabs.
 
 ## Larger saved comparisons
 
 Saved comparisons no longer impose a thirty-session or twelve-model comparison limit. Select as many stored sessions as needed in the Sessions Book, use **Compare all matching saved sessions** in the saved comparison chooser, or use a model's Compare shortcut. **Compare with previous** includes all available earlier sessions for that model.
 
-In 3.32.0, the newest **30 sessions by start time** keep their colors, with historical lines fading progressively from the newest to the oldest. Historical lines ranked **31** and older contribute to a faint gray background; that background is composited once so many overlapping old lines do not build into a dark mass. All historical lines are dashed, including the newest saved recording. Ongoing tracked sessions stay colored, solid and opaque regardless of age, including paused sessions and temporary retry or offline waits. Each session remains separately inspectable and can be hidden. Reordering or hiding lines does not promote older sessions or reassign their styles.
+Fresh analysis preferences leave **Match shared length** off, so elapsed comparisons show each session’s full span. Existing explicitly saved choices are preserved. Enable it to limit elapsed comparisons to the shortest selected session.
 
-With more than thirty selected sessions, the selected-session list and statistics use pages of 25. The chart still draws every selected line. Statistics paging does not change the comparison range, threshold calculations or chart selection. The original **Elapsed time** and **24h time of day** alignment options remain available for saved comparisons; the latter is separate from the rolling **Last 24h** view.
+The newest **30 sessions by start time** keep their colors. In a saved-only comparison, the newest line is opaque. The other colored saved lines fade from 75% to 25% opacity. Historical lines ranked **31** and older form a single gray layer at 12% opacity. All historical lines are dashed. Ongoing tracked sessions stay colored, solid and opaque regardless of age, including paused sessions and temporary retry or offline waits. Each session remains separately inspectable and can be hidden. Reordering or hiding lines preserves their styles.
+
+With more than thirty selected sessions, the selected-session list and statistics use pages of 25. The chart still draws every selected line. Statistics paging does not change the comparison range, threshold calculations or chart selection. The original **Elapsed time** and **24h time of day** alignment options remain available for Saved sessions; the latter is separate from the dated **Saved timeline** view.
 
 ## More live models
 
