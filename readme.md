@@ -8,13 +8,13 @@ Install [Tampermonkey](https://www.tampermonkey.net/), follow Tampermonkey’s [
 
 If you used the beta, install from the official link above to follow main releases. Keep only one enabled copy of TierScope.
 
-**Current release: 3.33.0** · [Release notes](https://github.com/newivy2/Chaturbate-TierScope/releases/tag/v3.33.0)
+**Current release: 3.33.1** · [Release notes](https://github.com/newivy2/Chaturbate-TierScope/releases/tag/v3.33.1)
 
 ## Main features
 
 - **Live tracking and replay** — Follow viewer tiers and totals, inspect and zoom charts, and replay live or saved sessions.
 - **Session library** — Organize sessions by model, choose favorites and automatically keep their sessions while tracking.
-- **Summaries and comparisons** — Review statistics, compare individual saved sessions or the full saved timeline, and explore model history.
+- **Summaries and comparisons** — Review statistics, compare individual saved sessions or browse the saved timeline, and explore model history.
 - **Live model comparisons** — Compare models tracked in different tabs, or track more rooms with [Compare without watching](docs/compare-without-watching.md).
 - **Reports and exports** — Download CSV data, TXT reports, animated GIFs or session files you can reopen later.
 - **Session and all-time highs** — Track each room’s audience records, with highlights when counts reach or break a high.

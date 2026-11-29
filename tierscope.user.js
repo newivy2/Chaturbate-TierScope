@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         TierScope - Chaturbate Viewers Visualizer
 // @namespace    http://tampermonkey.net/
-// @version      3.33.0
+// @version      3.33.1
 // @description  TierScope - Viewer visualizer with trend tracking, reports, and GIF export
 // @author       newivy
 // @match        https://chaturbate.com/*
@@ -10042,8 +10042,8 @@ underlying system, so should run in the browser, Node, or Plask.
       chartSources: [],
       hiddenSources: /* @__PURE__ */ new Set(),
       hiddenSourceEntries: /* @__PURE__ */ new Map(),
-      windowMs: Infinity,
-      chartWindowMs: Infinity,
+      windowMs: RECENT_COMPARISON_MS,
+      chartWindowMs: RECENT_COMPARISON_MS,
       liveSources: [],
       liveRevision: 0,
       liveSignature: "",
@@ -11866,7 +11866,7 @@ underlying system, so should run in the browser, Node, or Plask.
       if (!replay) {
         const comparisons = node(card, "div", void 0, "tools-actions");
         button(comparisons, "Compare all live sessions", openLiveComparison, "tools-compare-live").title = "Compare models being tracked in your open TierScope tabs and this Library.";
-        button(comparisons, "Compare saved timeline", openRecentComparison, "tools-compare-last24h").title = "Compare all models across the full range of saved samples.";
+        button(comparisons, "Compare saved timeline", openRecentComparison, "tools-compare-last24h").title = "Compare all models with saved samples in the last 24 hours.";
         backgroundComparisonControls(card, true);
       }
       if (replay) {
@@ -12090,7 +12090,7 @@ underlying system, so should run in the browser, Node, or Plask.
     }
     function openRecentComparison() {
       var _a;
-      recentState.windowMs = Infinity;
+      recentState.windowMs = RECENT_COMPARISON_MS;
       compareMode = "recent";
       render("compare");
       (_a = dialog.querySelector("#tools-recent-comparison")) == null ? void 0 : _a.scrollIntoView({ block: "nearest" });
@@ -14676,7 +14676,7 @@ underlying system, so should run in the browser, Node, or Plask.
 
   // src/bootstrap.js
   function initializeRuntime() {
-    runtime.TIERSCOPE_VERSION = "3.33.0";
+    runtime.TIERSCOPE_VERSION = "3.33.1";
     runtime.API_TIMEOUT_MS = 1e4;
     runtime.DEFAULT_API_INTERVAL_SECONDS = 60;
     runtime.DOM_FALLBACK_INTERVAL_SECONDS = 60;

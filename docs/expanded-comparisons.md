@@ -1,12 +1,12 @@
 # Expanded comparisons
 
-Saved and live comparisons have no separate session or model count limits. **Saved timeline**, previously called **Last 24h**, opens at **Full range**.
+Saved and live comparisons have no separate session or model count limits. **Saved timeline** opens at **24 hours**.
 
 ## Open comparisons
 
 Install the [official userscript](https://raw.githubusercontent.com/newivy2/Chaturbate-TierScope/main/tierscope.user.js), then refresh your room tabs. Keep only one enabled TierScope copy.
 
-Open **Library → Compare** and choose **Saved sessions**, **Live models**, or **Saved timeline**. The **Current Live Session** card provides **Compare all live sessions** and **Compare saved timeline** shortcuts beside the existing comparison actions. The Sessions tab and model-history actions also provide **Saved timeline · all models** shortcuts. Live models and Saved timeline start at **Full range** in each new Library opening.
+Open **Library → Compare** and choose **Saved sessions**, **Live models**, or **Saved timeline**. The **Current Live Session** card provides **Compare all live sessions** and **Compare saved timeline** shortcuts beside the existing comparison actions. The Sessions tab and model-history actions also provide **Saved timeline · all models** shortcuts. Live models starts at **Full range** in each new Library opening.
 
 ## Saved timeline — all saved models
 
@@ -24,7 +24,7 @@ Tracking indicators come from existing tab announcements, without reading more s
 
 The metric strip changes the displayed tier or total. **Freeze comparison** holds the session snapshots and end time; **Resume comparison** catches up. Tracking indicators still update while frozen. Presets remain available while frozen, using the captured saved recordings without another storage read, including expansion to Full range. The refresh button reads saved sessions again. Saved updates are checked every ten seconds while this view is open, and the rolling window advances periodically.
 
-Unchecked sessions and a selected time range stay as chosen when the view updates. Compatible automatic Library replacements inherit the same visibility choice; conflicting recordings remain separate. A manually zoomed range is clamped only if it moves outside the selected window. Choosing a different preset opens its full range while retaining unchecked lines. The preset stays selected across metric changes and tab navigation while Library is open; the explicit **Compare saved timeline** shortcuts return to **Full range**.
+Unchecked sessions and a selected time range stay as chosen when the view updates. Compatible automatic Library replacements inherit the same visibility choice. Conflicting recordings remain separate. A manually zoomed range is clamped only if it moves outside the selected window. Choosing a different preset opens its full range while retaining unchecked lines. The preset stays selected across metric changes and tab navigation while Library is open. The explicit **Compare saved timeline** shortcuts return to **24 hours**.
 
 Saved timeline uses sessions already kept in the Library. It does not automatically keep unsaved recordings or scan additional rooms. Live models remains the view for currently open tracking tabs.
 

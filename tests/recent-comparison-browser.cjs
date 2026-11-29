@@ -54,9 +54,7 @@ window.recentFixture = {renderRecentComparison, createRecentComparisonState, ren
         });
         const report = room => page.locator('#tools-recent-samples [data-recent-room="' + room + '"]');
         const count = room => report(room).locator('td').nth(2).textContent();
-        assert.equal(await page.locator('#tools-recent-range').inputValue(), 'Infinity', 'Saved timeline starts at Full range');
-        assert.match(await page.locator('#tools-recent-status').textContent(), /64 sessions · 64 models/);
-        await page.selectOption('#tools-recent-range', '86400000');
+        assert.equal(await page.locator('#tools-recent-range').inputValue(), '86400000', 'Saved timeline starts at 24 hours');
         assert.match(await page.locator('#tools-recent-status').textContent(), /62 sessions · 62 models/);
         assert.equal(await page.locator('#tools-recent-samples tbody tr').count(), 25);
         assert.equal(await page.evaluate(() => recentState.entries.length), 64, 'all saved snapshots are retained for Full range without a cap');
@@ -269,7 +267,7 @@ window.recentFixture = {renderRecentComparison, createRecentComparisonState, ren
             ].map(tokenRecentEntry);
             recentState = recentFixture.createRecentComparisonState(); recentView = renderRecentFixture(recentState);
         });
-        assert.equal(await page.locator('#tools-recent-range').inputValue(), 'Infinity', 'new Saved timeline views default to Full range');
+        assert.equal(await page.locator('#tools-recent-range').inputValue(), '86400000', 'new Saved timeline views default to 24 hours');
         assert.deepEqual(await page.locator('#tools-recent-range option').evaluateAll(options => options.map(option => option.value)),
             ['900000', '3600000', '14400000', '43200000', '86400000', 'Infinity']);
         assert.deepEqual(await page.locator('#tools-recent-range option').allTextContents(),

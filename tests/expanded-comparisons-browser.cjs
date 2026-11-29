@@ -97,7 +97,7 @@ const source=instrument(prepareSource(fs.readFileSync(path.join(__dirname,'../ti
   assert.equal(await page.locator('#tools-live-window').inputValue(),'Infinity','Live starts at Full range');
   assert.match(await page.locator('#tools-live-status').textContent(),/40 models selected/);
   await page.click('[data-tools-tab=library]');await page.click('#tools-compare-last24h');
-  assert.equal(await page.locator('#tools-recent-range').inputValue(),'Infinity','Current Live shortcut opens the full saved timeline');
+  assert.equal(await page.locator('#tools-recent-range').inputValue(),'86400000','Current Live shortcut opens the last 24 hours');
   await page.click('#tools-compare-saved');
   const picker=async()=>page.locator('#tools-recording-picker').evaluate(element=>element.open=true);
   const screenshot=async kind=>{await page.locator('#tools-content').evaluate(element=>element.scrollTop=0);
@@ -142,7 +142,8 @@ const source=instrument(prepareSource(fs.readFileSync(path.join(__dirname,'../ti
   assert.equal(await page.locator('#tools-live-samples tbody tr').count(),40,'finding a model never filters the comparison');await page.fill('#tools-live-search','');
   await page.locator('#tools-live-chooser').evaluate(element=>element.open=false);await screenshot('live');
 
-  async function assertGlobalRecent(expected=64){
+  async function assertGlobalRecent(expected=62,fullRange=false){
+   assert.equal(await page.locator('#tools-recent-range').inputValue(),fullRange?'Infinity':'86400000');
    assert.match(await page.locator('#tools-recent-status').textContent(),new RegExp('\\b'+expected+' sessions'));
    const found=[];
    while(await page.locator('#tools-recent-previous').isEnabled())await page.click('#tools-recent-previous');
@@ -150,11 +151,11 @@ const source=instrument(prepareSource(fs.readFileSync(path.join(__dirname,'../ti
     if(await page.locator('#tools-recent-next').isDisabled())break;await page.click('#tools-recent-next');}while(true);
    assert.equal(found.length,expected);
    for(const room of ['alpha_model','beta_model','gamma_model','cross_day_model','boundary_model'])assert(found.includes(room),room+' is included globally');
-   for(const room of ['old_only_model','enclosing_model'])assert(found.includes(room),room+' has a saved sample older than 24 hours');
-   assert(!found.includes('future_only_model'),'Full range excludes future-only recordings');
+   for(const room of ['old_only_model','enclosing_model'])assert.equal(found.includes(room),fullRange,room+' has a saved sample older than 24 hours');
+   assert(!found.includes('future_only_model'),'the timeline excludes future-only recordings');
    assert.equal(await page.locator('#tools-chart-inspection tbody tr').count(),30);
   }
-  // Saved timeline ignores Saved filters and starts at Full range.
+  // Saved timeline ignores Saved filters and starts at 24 hours.
   await page.click('#tools-compare-saved');await picker();await page.selectOption('#tools-analysis-model','alpha_model');await page.fill('#tools-analysis-search','No matching recording');
   await page.click('#tools-compare-recent');await assertGlobalRecent();
   await page.click('[data-tools-tab=library]');await openLibraryBook(page);await page.selectOption('#tools-library-model','alpha_model');
@@ -165,9 +166,10 @@ const source=instrument(prepareSource(fs.readFileSync(path.join(__dirname,'../ti
   assert.match(await page.locator('#tools-recent-comparison h3').textContent(),/all models/i);
   await page.click('[data-tools-tab=library]');await openLibraryBook(page);await page.click('#tools-library-clear');await page.selectOption('#tools-library-model','alpha_model');
   await page.click('#tools-model-history');await page.click('#tools-history-last24h');await assertGlobalRecent();
+  await page.selectOption('#tools-recent-range','Infinity');await assertGlobalRecent(64,true);
   await page.click('#tools-recent-freeze');assert(await page.locator('#tools-recent-refresh').isDisabled());
   await page.evaluate(()=>ViewerTracker.__expanded.addRecent());assert.match(await page.locator('#tools-recent-status').textContent(),/64 sessions/);
-  await page.click('#tools-recent-freeze');await assertGlobalRecent(65);
+  await page.click('#tools-recent-freeze');await assertGlobalRecent(65,true);
   assert.match(await page.locator('#tools-recent-status').textContent(),/8 models/);
   await page.selectOption('#tools-recent-range','43200000');
   assert.match(await page.locator('#tools-recent-status').textContent(),/50 sessions/,'the 12-hour preset filters actual recent samples from every model');
@@ -183,8 +185,8 @@ const source=instrument(prepareSource(fs.readFileSync(path.join(__dirname,'../ti
   assert.equal(await page.locator('#tools-live-models').count(),1,'Current Live card routes directly to live models');
   await page.click('#tools-compare-recent');assert.equal(await page.locator('#tools-recent-range').inputValue(),'43200000');
   await page.click('[data-tools-tab=library]');await page.click('#tools-compare-last24h');
-  assert.equal(await page.locator('#tools-recent-range').inputValue(),'Infinity','the Saved timeline shortcut starts a Full range comparison');
-  await assertGlobalRecent(65);
+  assert.equal(await page.locator('#tools-recent-range').inputValue(),'86400000','the Saved timeline shortcut returns to 24 hours');
+  await assertGlobalRecent(63);
   await screenshot('recent');
   for(const bright of [false,true]){await page.locator('#dark-mode-toggle').setChecked(!bright);await page.setViewportSize({width:380,height:850});
    assert(await page.locator('#tools-content').evaluate(element=>element.scrollWidth<=element.clientWidth+1));await page.setViewportSize({width:1250,height:1050});}

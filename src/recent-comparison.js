@@ -3,7 +3,7 @@ import { CHART_RANGES } from './chart-ranges.js';
 import { freezeRecordingData } from './immutable-data.js';
 import { buildLiveModelSeries } from './live-model-chart-data.js';
 import { readLiveModelSources } from './live-model-sources.js';
-import { buildRecentComparisonStyles, selectRecentComparisonEntries } from './recent-comparison-data.js';
+import { RECENT_COMPARISON_MS, buildRecentComparisonStyles, selectRecentComparisonEntries } from './recent-comparison-data.js';
 import { ANALYSIS_METRICS } from './session-analysis.js';
 import { compareLibrarySessions } from './session-library.js';
 import { toolNode as node, toolButton as button } from './tools-view-helpers.js';
@@ -13,7 +13,7 @@ const READ_INTERVAL_MS = 10000, WINDOW_INTERVAL_MS = 30000, REPORT_PAGE_SIZE = 2
 export function createRecentComparisonState() {
     return {frozen: false, frozenAt: 0, displayAt: 0, entries: [], snapshots: new Map(), inputSources: new Map(),
         loaded: false, attemptedAt: null, revision: 0, notice: '', page: 0, chartState: null, chartIds: [],
-        chartSources: [], hiddenSources: new Set(), hiddenSourceEntries: new Map(), windowMs: Infinity, chartWindowMs: Infinity,
+        chartSources: [], hiddenSources: new Set(), hiddenSourceEntries: new Map(), windowMs: RECENT_COMPARISON_MS, chartWindowMs: RECENT_COMPARISON_MS,
         liveSources: [], liveRevision: 0, liveSignature: '', liveNotice: '', liveAttemptedAt: null};
 }
 

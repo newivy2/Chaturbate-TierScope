@@ -23,6 +23,7 @@ import { libraryShell } from './library-shell.js';
 import { createLiveComparisonState, renderLiveModelsComparison } from './live-model-comparison.js';
 import { readLiveModelSources } from './live-model-sources.js';
 import { createRecentComparisonState, renderRecentComparison } from './recent-comparison.js';
+import { RECENT_COMPARISON_MS } from './recent-comparison-data.js';
 import { migrateRecordingFavorites, readModelFavorites, readModelFavorite } from './library-models.js';
 import { createLibraryDrafts } from './library-drafts.js';
 import { renderLibraryBrowser, renderRecordingNotes } from './library-browser-view.js';
@@ -474,7 +475,7 @@ export function openSessionTools(focusTarget) {
         if (!replay) {
             const comparisons = node(card, 'div', undefined, 'tools-actions');
             button(comparisons, 'Compare all live sessions', openLiveComparison, 'tools-compare-live').title = 'Compare models being tracked in your open TierScope tabs and this Library.';
-            button(comparisons, 'Compare saved timeline', openRecentComparison, 'tools-compare-last24h').title = 'Compare all models across the full range of saved samples.';
+            button(comparisons, 'Compare saved timeline', openRecentComparison, 'tools-compare-last24h').title = 'Compare all models with saved samples in the last 24 hours.';
             backgroundComparisonControls(card, true);
         }
         if (replay) {
@@ -621,7 +622,7 @@ export function openSessionTools(focusTarget) {
         dialog.querySelector('#tools-live-models')?.scrollIntoView({block: 'nearest'});
     }
     function openRecentComparison() {
-        recentState.windowMs = Infinity;
+        recentState.windowMs = RECENT_COMPARISON_MS;
         compareMode = 'recent'; render('compare');
         dialog.querySelector('#tools-recent-comparison')?.scrollIntoView({block: 'nearest'});
     }
