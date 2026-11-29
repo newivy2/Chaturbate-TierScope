@@ -56,6 +56,7 @@ const reviewedChanges = new Set([
   'generateGifFromHistory', // bundled encoder: gif.test.cjs
   'updateHighControls', // SH/ATH retention explanation: review-regressions.test.cjs
   'saveSession', // save failure feedback: session-tools.test.cjs
+  'readSavedSession', 'inspectStoredSession', // reuse unchanged record validation: storage-isolation.test.cjs
   'updateAcquisitionStatus', // save failure feedback: session-tools.test.cjs
   'updateMiniFreshness', // save failure feedback: session-tools-browser.cjs
   'bindPanelOptions', // session tools entry and cleanup: session-tools-browser.cjs

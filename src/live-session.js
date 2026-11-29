@@ -138,14 +138,20 @@ export function beginAcceptedSample(snapshot, room, now, policy) {
     pendingSample = receipt;
     try {
         state.restoredDisplayFrame = null;
-        state.users = new Map(snapshot.users.map(user => [user.username, user]));
+        const users = new Map();
+        let ownerCount = 0, tierSum = 0;
+        for (const user of snapshot.users) {
+            users.set(user.username, user);
+            if (user.isOwner) ownerCount++;
+            if (user.tier !== null) tierSum++;
+        }
+        state.users = users;
         state.roomTotal = snapshot.roomTotal;
         state.lastAcceptedAcquisition = {source: snapshot.source, timestamp: snapshot.timestamp, api: null};
         if (snapshot.source === 'API') {
-            const owners = snapshot.users.filter(user => user.isOwner), unknownClasses = snapshot.diagnostics.unknownClasses, unknownGenders = snapshot.diagnostics.unknownGenders;
-            const tierSum = snapshot.users.filter(user => user.tier !== null).length;
-            state.lastAcceptedAcquisition.api = {anonymousCount: snapshot.anonymousCount, registeredCount: snapshot.registeredCount, totalUsers: snapshot.totalUsers, ownerCount: owners.length};
-            receipt.diagnostics = {room, anonymousCount: snapshot.anonymousCount, registeredCount: snapshot.registeredCount, totalUsers: snapshot.totalUsers, ownerCount: owners.length,
+            const {unknownClasses, unknownGenders} = snapshot.diagnostics;
+            state.lastAcceptedAcquisition.api = {anonymousCount: snapshot.anonymousCount, registeredCount: snapshot.registeredCount, totalUsers: snapshot.totalUsers, ownerCount};
+            receipt.diagnostics = {room, anonymousCount: snapshot.anonymousCount, registeredCount: snapshot.registeredCount, totalUsers: snapshot.totalUsers, ownerCount,
                 unknownClasses: Object.values(unknownClasses).reduce((a, b) => a + b, 0), unknownGenders: Object.values(unknownGenders).reduce((a, b) => a + b, 0),
                 unknownClassCodes: unknownClasses, unknownGenderCodes: unknownGenders, viewerTierSum: tierSum, registeredMinusTierSum: state.users.size - tierSum,
                 viewerTierGapExplanation: 'Owner and unknown-class records count toward Registered, outside the seven viewer tiers', timestamp: new Date(snapshot.timestamp).toISOString()};

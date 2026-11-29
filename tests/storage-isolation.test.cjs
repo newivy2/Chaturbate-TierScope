@@ -29,6 +29,32 @@ test('a corrected record becomes eligible without Reset or deleting healthy data
   assert.doesNotMatch(h.t.getStorageReportStatus('testroom').access,/skipped/);
 });
 
+test('saving checks storage once and revalidates a sibling when its raw record changes', () => {
+  const h = seed(), sibling = prefix + 'other-tab';
+  const initial = {...record(h), timestamp: h.context.Date.now() + 1};
+  const raw = JSON.stringify(initial);
+  const updated = JSON.stringify({...initial, timestamp: initial.timestamp + 1});
+  h.storage.set(sibling, raw);
+  let lists = 0, decoded = 0;
+  const list = h.context.GM_listValues;
+  h.context.GM_listValues = () => { lists++; return list(); };
+  h.context.JSON = {stringify: JSON.stringify, parse(value) {
+    if (value === raw || value === updated) decoded++;
+    return JSON.parse(value);
+  }};
+  h.t.saveSession('testroom');
+  const firstDecodeCount = decoded;
+  assert(firstDecodeCount > 0, 'an unseen sibling is validated');
+  assert.equal(lists, 1);
+  h.t.saveSession('testroom');
+  assert.equal(decoded, firstDecodeCount, 'an unchanged sibling reuses validation');
+  h.storage.set(sibling, updated);
+  assert.equal(record(h).timestamp, initial.timestamp + 1, 'a newer sibling remains eligible');
+  assert.equal(decoded, firstDecodeCount + 1);
+  h.storage.delete(sibling);
+  assert.equal(record(h).timestamp, h.context.Date.now(), 'deleted records cannot come from cache');
+});
+
 test('late old-epoch records never restore and are removed after the three-hour grace period',()=>{
   const h=seed(),old=record(h);h.t.resetAllTracking();
   const orphan=prefix+'late';h.storage.set(orphan,JSON.stringify(old));

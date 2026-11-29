@@ -9,52 +9,85 @@ export function roomTabPrefix(key) { return runtime.TAB_RECORD_PREFIX + key.slic
 
 export function getRoomEpoch(key) { return GM_getValue(roomEpochKey(key), 'legacy'); }
 
-export function readSavedSession(key) {
+// Reuse validation for unchanged candidates in the last inspected room. Keep
+// only their raw text and ranking metadata, with a separate limit from Library.
+const MAX_SAVED_CANDIDATE_CHARS = 4 * 1024 * 1024;
+const MAX_SAVED_CANDIDATES = 32;
+let candidateRoom = null;
+let savedCandidates = new Map();
+
+function savedCandidate(data, source, raw = source, legacy = false) {
+    const times = data.history.timestamps;
+    return {source, raw, timestamp: data.timestamp, roomEpoch: data.roomEpoch,
+        sampleCount: times.length, sampleTime: times.length ? Math.max.apply(null, times) : -1,
+        producerVersion: typeof data.producerVersion === 'string' ? data.producerVersion : null, legacy};
+}
+
+function hasLegacyViewerNames(data) {
+    return hasStorageField(data, 'sessionUniqueUsers') || hasStorageField(data, 'sessionFemaleTransUsers');
+}
+
+function validateSavedCandidate(raw, tabRecord) {
+    if (typeof raw !== 'string') throw new Error('Saved session must be JSON text');
+    const parsed = JSON.parse(raw);
+    const schema = determineStorageSchema(parsed);
+    const data = migrateStoredSession(parsed, schema);
+    validateStoredSession(data);
+    if (tabRecord && typeof data.roomEpoch !== 'string') throw new Error('Missing tab record epoch');
+    // Ignore obsolete names on restore without rewriting another tab's record.
+    if (hasLegacyViewerNames(parsed)) {
+        delete parsed.sessionUniqueUsers; delete parsed.sessionFemaleTransUsers;
+        return savedCandidate(data, raw, JSON.stringify(parsed), schema.legacy);
+    }
+    return savedCandidate(data, raw, raw, schema.legacy);
+}
+
+export function readSavedSession(key, {metadata = false} = {}) {
     var epoch = getRoomEpoch(key);
-    var keys = GM_listValues().filter(function(candidate) { return candidate.indexOf(roomTabPrefix(key)) === 0; });
+    var prefix = roomTabPrefix(key);
+    var keys = GM_listValues().filter(function(candidate) { return candidate.startsWith(prefix); });
     if (epoch === 'legacy') keys.unshift(key);
+    const previousCandidates = candidateRoom === key ? savedCandidates : null;
+    const nextCandidates = new Map();
+    const written = runtime.sessionStorageStatus.get(key)?.written;
+    let cachedChars = 0;
     var selected;
     var warnings = [];
     keys.forEach(function(candidate) {
         try {
             var raw = GM_getValue(candidate, undefined);
             if (typeof raw === 'undefined') return;
-            if (typeof raw !== 'string') throw new Error('Saved session must be JSON text');
-            var parsed = JSON.parse(raw);
-            var data = migrateStoredSession(parsed, determineStorageSchema(parsed));
-            validateStoredSession(data);
-            if (candidate !== key && typeof data.roomEpoch !== 'string') throw new Error('Missing tab record epoch');
-            // Ignore obsolete names on restore without rewriting another tab's record.
-            // New saves contain only aggregate session data. Existing source records
-            // keep their normal expiration/Reset lifecycle.
-            if (hasStorageField(parsed, 'sessionUniqueUsers') || hasStorageField(parsed, 'sessionFemaleTransUsers')) {
-                delete parsed.sessionUniqueUsers; delete parsed.sessionFemaleTransUsers;
-                raw = JSON.stringify(parsed);
-            }
+            const cached = candidate === written?.key ? written.record : previousCandidates?.get(candidate);
+            const record = cached && cached.source === raw ? cached : validateSavedCandidate(raw, candidate !== key);
             // Validate before any deletion. Unsupported or corrupt records remain
             // untouched, and cannot prevent a compatible sibling from restoring.
             // Expiration also applies to old epochs, including late post-Reset writes.
-            if (Date.now() - data.timestamp > runtime.STORAGE_MAX_AGE_MS) {
+            if (Date.now() - record.timestamp > runtime.STORAGE_MAX_AGE_MS) {
                 if (candidate !== key) GM_deleteValue(candidate);
                 return;
             }
-            if (candidate !== key && data.roomEpoch !== epoch) return;
-            var times = data.history.timestamps;
-            var sampleTime = times.length ? Math.max.apply(null, times) : -1;
-            var rank = [sampleTime, times.length, data.timestamp, candidate === key ? 0 : 1, candidate];
+            const chars = record.raw.length;
+            if (record.source === record.raw && nextCandidates.size < MAX_SAVED_CANDIDATES && cachedChars + chars <= MAX_SAVED_CANDIDATE_CHARS) {
+                nextCandidates.set(candidate, record);
+                cachedChars += chars;
+            }
+            if (candidate !== key && record.roomEpoch !== epoch) return;
+            var rank = [record.sampleTime, record.sampleCount, record.timestamp, candidate === key ? 0 : 1, candidate];
             if (!selected || rank.some(function(value, i) {
                 return value > selected.rank[i] && rank.slice(0, i).every(function(v, j) { return v === selected.rank[j]; });
-            })) selected = { raw: raw, rank: rank };
+            })) selected = {record, rank};
         } catch (error) {
             warnings.push(candidate + ': ' + error.message);
         }
     });
+    candidateRoom = key;
+    savedCandidates = nextCandidates;
     var previous = runtime.sessionRecordWarnings.get(key) || [];
     warnings.forEach(function(warning) {
         if (previous.indexOf(warning) === -1) log('Saved record skipped and retained: ' + warning);
     });
     runtime.sessionRecordWarnings.set(key, warnings);
-    return selected ? selected.raw : undefined;
+    return metadata ? selected?.record : selected?.record.raw;
 }
 
 export function determineStorageSchema(data) {
@@ -230,22 +263,20 @@ export function inspectStoredSession(model, restore) {
     if (prior && prior.protected) return prior;
     var producerVersion = null;
     try {
-        var raw = readSavedSession(key);
+        const selected = readSavedSession(key, {metadata: true});
+        var raw = selected?.raw;
         if (!restore && prior && prior.raw === raw) return prior;
-        if (typeof raw === 'undefined') {
+        if (!selected) {
             var empty = { protected: false, raw: raw, producerVersion: null };
             runtime.sessionStorageStatus.set(key, empty);
             return empty;
         }
-        if (typeof raw !== 'string') throw new Error('Saved session must be JSON text');
-        var parsed = JSON.parse(raw);
-        if (isStorageObject(parsed) && typeof parsed.producerVersion === 'string') producerVersion = parsed.producerVersion;
-        var schema = determineStorageSchema(parsed);
-        var migrated = migrateStoredSession(parsed, schema);
-        validateStoredSession(migrated);
-        var status = { protected: false, raw: raw, producerVersion: producerVersion, legacy: schema.legacy };
+        producerVersion = selected.producerVersion;
+        var status = { protected: false, raw: raw, producerVersion: producerVersion, legacy: selected.legacy };
         runtime.sessionStorageStatus.set(key, status);
-        return restore ? Object.assign({}, status, { data: normalizeStoredSession(migrated) }) : status;
+        if (!restore) return status;
+        const parsed = JSON.parse(raw);
+        return {...status, data: normalizeStoredSession(migrateStoredSession(parsed, determineStorageSchema(parsed)))};
     } catch (e) {
         return protectSessionStorage(key, e.message, producerVersion);
     }
@@ -288,7 +319,7 @@ export function deleteSession(model) {
 
 // Storage returns outcomes to its caller. It never renders a panel, changes the
 // live session, or starts/stops playback.
-export function getSessionWriteStatus(model) {
+function getSessionWriteStatus(model) {
     try {
         if (!model || model === 'unknown') return {status: 'inactive'};
         var key = getStorageKey(model);
@@ -302,11 +333,12 @@ export function getSessionWriteStatus(model) {
     }
 }
 
-export function writeSessionRecord(model, saveData) {
+export function writeSessionRecord(model, recordOrFactory) {
     var access = getSessionWriteStatus(model);
     if (access.status !== 'ready') return access;
     try {
         var key = getStorageKey(model);
+        var saveData = typeof recordOrFactory === 'function' ? recordOrFactory() : recordOrFactory;
         // A captured record from before a Reset must not enter the new epoch.
         if (saveData.roomEpoch !== runtime.activeRoomEpoch) return {status: 'stale'};
         validateStoredSession(saveData);
@@ -317,10 +349,13 @@ export function writeSessionRecord(model, saveData) {
         if (!tabRecord || Date.now() - tabRecord.savedAt > runtime.STORAGE_MAX_AGE_MS) {
             tabRecord = { id: makeStorageId(), savedAt: Date.now() };
         }
-        GM_setValue(roomTabPrefix(key) + tabRecord.id, raw);
+        const recordKey = roomTabPrefix(key) + tabRecord.id;
+        const written = !hasLegacyViewerNames(saveData) && hasStorageField(saveData, 'schemaVersion') ?
+            {key: recordKey, record: savedCandidate(saveData, raw)} : null;
+        GM_setValue(recordKey, raw);
         tabRecord.savedAt = Date.now();
         runtime.tabRecords.set(key, tabRecord);
-        runtime.sessionStorageStatus.set(key, { protected: false, raw: raw, producerVersion: saveData.producerVersion, legacy: false });
+        runtime.sessionStorageStatus.set(key, { protected: false, raw: raw, producerVersion: saveData.producerVersion, legacy: false, written });
         log('Session saved for ' + model + ' (storage schema ' + runtime.STORAGE_SCHEMA_VERSION + ', producer ' + saveData.producerVersion + ')');
         return {status: 'saved'};
     } catch (error) {

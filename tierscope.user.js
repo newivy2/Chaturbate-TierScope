@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         TierScope - Chaturbate Viewers Visualizer
 // @namespace    http://tampermonkey.net/
-// @version      3.33.0-beta.2
+// @version      3.33.0-beta.3
 // @description  TierScope - Viewer visualizer with trend tracking, reports, and GIF export
 // @author       newivy
 // @match        https://chaturbate.com/*
@@ -1483,19 +1483,25 @@ underlying system, so should run in the browser, Node, or Plask.
     pendingSample = receipt;
     try {
       state.restoredDisplayFrame = null;
-      state.users = new Map(snapshot.users.map((user) => [user.username, user]));
+      const users = /* @__PURE__ */ new Map();
+      let ownerCount = 0, tierSum = 0;
+      for (const user of snapshot.users) {
+        users.set(user.username, user);
+        if (user.isOwner) ownerCount++;
+        if (user.tier !== null) tierSum++;
+      }
+      state.users = users;
       state.roomTotal = snapshot.roomTotal;
       state.lastAcceptedAcquisition = { source: snapshot.source, timestamp: snapshot.timestamp, api: null };
       if (snapshot.source === "API") {
-        const owners = snapshot.users.filter((user) => user.isOwner), unknownClasses = snapshot.diagnostics.unknownClasses, unknownGenders = snapshot.diagnostics.unknownGenders;
-        const tierSum = snapshot.users.filter((user) => user.tier !== null).length;
-        state.lastAcceptedAcquisition.api = { anonymousCount: snapshot.anonymousCount, registeredCount: snapshot.registeredCount, totalUsers: snapshot.totalUsers, ownerCount: owners.length };
+        const { unknownClasses, unknownGenders } = snapshot.diagnostics;
+        state.lastAcceptedAcquisition.api = { anonymousCount: snapshot.anonymousCount, registeredCount: snapshot.registeredCount, totalUsers: snapshot.totalUsers, ownerCount };
         receipt.diagnostics = {
           room: room2,
           anonymousCount: snapshot.anonymousCount,
           registeredCount: snapshot.registeredCount,
           totalUsers: snapshot.totalUsers,
-          ownerCount: owners.length,
+          ownerCount,
           unknownClasses: Object.values(unknownClasses).reduce((a, b) => a + b, 0),
           unknownGenders: Object.values(unknownGenders).reduce((a, b) => a + b, 0),
           unknownClassCodes: unknownClasses,
@@ -2846,51 +2852,88 @@ underlying system, so should run in the browser, Node, or Plask.
   function getRoomEpoch(key) {
     return GM_getValue(roomEpochKey(key), "legacy");
   }
-  function readSavedSession(key) {
+  var MAX_SAVED_CANDIDATE_CHARS = 4 * 1024 * 1024;
+  var MAX_SAVED_CANDIDATES = 32;
+  var candidateRoom = null;
+  var savedCandidates = /* @__PURE__ */ new Map();
+  function savedCandidate(data, source, raw = source, legacy = false) {
+    const times = data.history.timestamps;
+    return {
+      source,
+      raw,
+      timestamp: data.timestamp,
+      roomEpoch: data.roomEpoch,
+      sampleCount: times.length,
+      sampleTime: times.length ? Math.max.apply(null, times) : -1,
+      producerVersion: typeof data.producerVersion === "string" ? data.producerVersion : null,
+      legacy
+    };
+  }
+  function hasLegacyViewerNames(data) {
+    return hasStorageField(data, "sessionUniqueUsers") || hasStorageField(data, "sessionFemaleTransUsers");
+  }
+  function validateSavedCandidate(raw, tabRecord) {
+    if (typeof raw !== "string") throw new Error("Saved session must be JSON text");
+    const parsed = JSON.parse(raw);
+    const schema = determineStorageSchema(parsed);
+    const data = migrateStoredSession(parsed, schema);
+    validateStoredSession(data);
+    if (tabRecord && typeof data.roomEpoch !== "string") throw new Error("Missing tab record epoch");
+    if (hasLegacyViewerNames(parsed)) {
+      delete parsed.sessionUniqueUsers;
+      delete parsed.sessionFemaleTransUsers;
+      return savedCandidate(data, raw, JSON.stringify(parsed), schema.legacy);
+    }
+    return savedCandidate(data, raw, raw, schema.legacy);
+  }
+  function readSavedSession(key, { metadata = false } = {}) {
+    var _a;
     var epoch = getRoomEpoch(key);
+    var prefix = roomTabPrefix(key);
     var keys = GM_listValues().filter(function(candidate) {
-      return candidate.indexOf(roomTabPrefix(key)) === 0;
+      return candidate.startsWith(prefix);
     });
     if (epoch === "legacy") keys.unshift(key);
+    const previousCandidates = candidateRoom === key ? savedCandidates : null;
+    const nextCandidates = /* @__PURE__ */ new Map();
+    const written = (_a = runtime.sessionStorageStatus.get(key)) == null ? void 0 : _a.written;
+    let cachedChars = 0;
     var selected;
     var warnings = [];
     keys.forEach(function(candidate) {
       try {
         var raw = GM_getValue(candidate, void 0);
         if (typeof raw === "undefined") return;
-        if (typeof raw !== "string") throw new Error("Saved session must be JSON text");
-        var parsed = JSON.parse(raw);
-        var data = migrateStoredSession(parsed, determineStorageSchema(parsed));
-        validateStoredSession(data);
-        if (candidate !== key && typeof data.roomEpoch !== "string") throw new Error("Missing tab record epoch");
-        if (hasStorageField(parsed, "sessionUniqueUsers") || hasStorageField(parsed, "sessionFemaleTransUsers")) {
-          delete parsed.sessionUniqueUsers;
-          delete parsed.sessionFemaleTransUsers;
-          raw = JSON.stringify(parsed);
-        }
-        if (Date.now() - data.timestamp > runtime.STORAGE_MAX_AGE_MS) {
+        const cached = candidate === (written == null ? void 0 : written.key) ? written.record : previousCandidates == null ? void 0 : previousCandidates.get(candidate);
+        const record = cached && cached.source === raw ? cached : validateSavedCandidate(raw, candidate !== key);
+        if (Date.now() - record.timestamp > runtime.STORAGE_MAX_AGE_MS) {
           if (candidate !== key) GM_deleteValue(candidate);
           return;
         }
-        if (candidate !== key && data.roomEpoch !== epoch) return;
-        var times = data.history.timestamps;
-        var sampleTime = times.length ? Math.max.apply(null, times) : -1;
-        var rank = [sampleTime, times.length, data.timestamp, candidate === key ? 0 : 1, candidate];
+        const chars = record.raw.length;
+        if (record.source === record.raw && nextCandidates.size < MAX_SAVED_CANDIDATES && cachedChars + chars <= MAX_SAVED_CANDIDATE_CHARS) {
+          nextCandidates.set(candidate, record);
+          cachedChars += chars;
+        }
+        if (candidate !== key && record.roomEpoch !== epoch) return;
+        var rank = [record.sampleTime, record.sampleCount, record.timestamp, candidate === key ? 0 : 1, candidate];
         if (!selected || rank.some(function(value, i) {
           return value > selected.rank[i] && rank.slice(0, i).every(function(v, j) {
             return v === selected.rank[j];
           });
-        })) selected = { raw, rank };
+        })) selected = { record, rank };
       } catch (error) {
         warnings.push(candidate + ": " + error.message);
       }
     });
+    candidateRoom = key;
+    savedCandidates = nextCandidates;
     var previous = runtime.sessionRecordWarnings.get(key) || [];
     warnings.forEach(function(warning) {
       if (previous.indexOf(warning) === -1) log("Saved record skipped and retained: " + warning);
     });
     runtime.sessionRecordWarnings.set(key, warnings);
-    return selected ? selected.raw : void 0;
+    return metadata ? selected == null ? void 0 : selected.record : selected == null ? void 0 : selected.record.raw;
   }
   function determineStorageSchema(data) {
     if (!isStorageObject(data)) throw new Error("Saved session must be an object");
@@ -3051,22 +3094,20 @@ underlying system, so should run in the browser, Node, or Plask.
     if (prior && prior.protected) return prior;
     var producerVersion = null;
     try {
-      var raw = readSavedSession(key);
+      const selected = readSavedSession(key, { metadata: true });
+      var raw = selected == null ? void 0 : selected.raw;
       if (!restore && prior && prior.raw === raw) return prior;
-      if (typeof raw === "undefined") {
+      if (!selected) {
         var empty = { protected: false, raw, producerVersion: null };
         runtime.sessionStorageStatus.set(key, empty);
         return empty;
       }
-      if (typeof raw !== "string") throw new Error("Saved session must be JSON text");
-      var parsed = JSON.parse(raw);
-      if (isStorageObject(parsed) && typeof parsed.producerVersion === "string") producerVersion = parsed.producerVersion;
-      var schema = determineStorageSchema(parsed);
-      var migrated = migrateStoredSession(parsed, schema);
-      validateStoredSession(migrated);
-      var status = { protected: false, raw, producerVersion, legacy: schema.legacy };
+      producerVersion = selected.producerVersion;
+      var status = { protected: false, raw, producerVersion, legacy: selected.legacy };
       runtime.sessionStorageStatus.set(key, status);
-      return restore ? Object.assign({}, status, { data: normalizeStoredSession(migrated) }) : status;
+      if (!restore) return status;
+      const parsed = JSON.parse(raw);
+      return __spreadProps(__spreadValues({}, status), { data: normalizeStoredSession(migrateStoredSession(parsed, determineStorageSchema(parsed))) });
     } catch (e) {
       return protectSessionStorage(key, e.message, producerVersion);
     }
@@ -3120,11 +3161,12 @@ underlying system, so should run in the browser, Node, or Plask.
       return { status: "failed", error: error.message || String(error) };
     }
   }
-  function writeSessionRecord(model, saveData) {
+  function writeSessionRecord(model, recordOrFactory) {
     var access = getSessionWriteStatus(model);
     if (access.status !== "ready") return access;
     try {
       var key = getStorageKey(model);
+      var saveData = typeof recordOrFactory === "function" ? recordOrFactory() : recordOrFactory;
       if (saveData.roomEpoch !== runtime.activeRoomEpoch) return { status: "stale" };
       validateStoredSession(saveData);
       var raw = JSON.stringify(saveData);
@@ -3132,10 +3174,12 @@ underlying system, so should run in the browser, Node, or Plask.
       if (!tabRecord || Date.now() - tabRecord.savedAt > runtime.STORAGE_MAX_AGE_MS) {
         tabRecord = { id: makeStorageId(), savedAt: Date.now() };
       }
-      GM_setValue(roomTabPrefix(key) + tabRecord.id, raw);
+      const recordKey = roomTabPrefix(key) + tabRecord.id;
+      const written = !hasLegacyViewerNames(saveData) && hasStorageField(saveData, "schemaVersion") ? { key: recordKey, record: savedCandidate(saveData, raw) } : null;
+      GM_setValue(recordKey, raw);
       tabRecord.savedAt = Date.now();
       runtime.tabRecords.set(key, tabRecord);
-      runtime.sessionStorageStatus.set(key, { protected: false, raw, producerVersion: saveData.producerVersion, legacy: false });
+      runtime.sessionStorageStatus.set(key, { protected: false, raw, producerVersion: saveData.producerVersion, legacy: false, written });
       log("Session saved for " + model + " (storage schema " + runtime.STORAGE_SCHEMA_VERSION + ", producer " + saveData.producerVersion + ")");
       return { status: "saved" };
     } catch (error) {
@@ -3269,9 +3313,9 @@ underlying system, so should run in the browser, Node, or Plask.
   }
   function compareLibrarySessions(existing, incoming) {
     if (librarySessionKey(existing) !== librarySessionKey(incoming)) return null;
-    if (libraryIdentity(existing) === libraryIdentity(incoming)) return 0;
     const a = existing.session, b = incoming.session, ah = a.history, bh = b.history;
     const at = ah.timestamps, bt = bh.timestamps;
+    if (at.length === bt.length && at[0] === bt[0] && at.at(-1) === bt.at(-1) && a.roomTotalHigh === b.roomTotalHigh && a.pausedElapsedTime === b.pausedElapsedTime && libraryIdentity(existing) === libraryIdentity(incoming)) return 0;
     let ai = at.indexOf(bt[0]), bi = 0;
     if (ai < 0) {
       ai = 0;
@@ -3282,13 +3326,21 @@ underlying system, so should run in the browser, Node, or Plask.
     } else {
       const series = Object.keys(ah).filter((key) => key !== "timestamps" && key !== "breaks");
       for (; ai < at.length && bi < bt.length; ai++, bi++) {
-        if (at[ai] !== bt[bi] || series.some((key) => ah[key][ai] !== bh[key][bi]) || ai > 0 && bi > 0 && ah.breaks[ai] !== bh.breaks[bi]) return null;
+        if (at[ai] !== bt[bi] || ai > 0 && bi > 0 && ah.breaks[ai] !== bh.breaks[bi]) return null;
+        for (const key of series) if (ah[key][ai] !== bh[key][bi]) return null;
       }
     }
     const dominates = (left, right) => left.history.timestamps.length >= right.history.timestamps.length && left.history.timestamps.at(-1) >= right.history.timestamps.at(-1) && left.roomTotalHigh >= right.roomTotalHigh && Object.keys(right.sessionHighs).every((key) => left.sessionHighs[key].value >= right.sessionHighs[key].value);
     const newer = dominates(b, a), older = dominates(a, b);
     if (newer && older) return b.timestamp > a.timestamp ? 1 : -1;
     return newer ? 1 : older ? -1 : null;
+  }
+  function findLibraryMatch(entries, archive) {
+    for (let index = 0; index < entries.length; index++) {
+      const entry = entries[index], order = compareLibrarySessions(entry.archive, archive);
+      if (order !== null) return { entry, index, order };
+    }
+    return null;
   }
   function createLibraryReader() {
     const cache = /* @__PURE__ */ new Map();
@@ -3360,10 +3412,11 @@ underlying system, so should run in the browser, Node, or Plask.
         }
         const entry = __spreadProps(__spreadValues({ id }, data), { records: [{ key, value: raw }] });
         const sessionKey = librarySessionKey(entry.archive), siblings = sessions.get(sessionKey) || [];
-        const previous = siblings.find((other) => compareLibrarySessions(other.archive, entry.archive) !== null);
-        if (previous) {
+        const match = findLibraryMatch(siblings, entry.archive);
+        if (match) {
+          const previous = match.entry;
           const records = previous.records.concat(entry.records), addedAt = Math.min(previous.addedAt, entry.addedAt);
-          if (compareLibrarySessions(previous.archive, entry.archive) === 1) Object.assign(previous, entry);
+          if (match.order === 1) Object.assign(previous, entry);
           previous.records = records;
           previous.addedAt = addedAt;
         } else {
@@ -3380,15 +3433,20 @@ underlying system, so should run in the browser, Node, or Plask.
     return { entries, damaged, unavailable, bytes, count: entries.length + damaged.length };
   }
   function planLibraryAdditions(incoming, library = readSessionLibrary()) {
+    return planLibraryChanges(incoming, library).writes;
+  }
+  function planLibraryChanges(incoming, library) {
     const limits = readLibraryLimits();
     if (library.unavailable && library.unavailable.length) throw new Error("Some library records could not be read. Refresh the list before saving more sessions.");
-    const entries = library.entries.slice(), writes = [];
+    const entries = library.entries.slice(), writes = [], unchangedIds = [];
     let bytes = library.bytes;
     for (const entry of incoming) {
       const archive = validateSessionFile(entry.archive);
-      const index = entries.findIndex((saved) => compareLibrarySessions(saved.archive, archive) !== null);
-      const previous = index >= 0 ? entries[index] : null;
-      if (previous && compareLibrarySessions(previous.archive, archive) !== 1) continue;
+      const match = findLibraryMatch(entries, archive), previous = match == null ? void 0 : match.entry;
+      if (match && match.order !== 1) {
+        unchangedIds.push(previous.id);
+        continue;
+      }
       const title = previous ? previous.title : libraryTitle(entry.title || archive.room);
       const metadata = libraryMetadata(previous || entry);
       const id = makeStorageId();
@@ -3398,13 +3456,13 @@ underlying system, so should run in the browser, Node, or Plask.
       bytes += new Blob([raw]).size;
       writes.push({ key, value: raw, id, updated: !!previous, replaces: previous ? previous.records : [] });
       const next = __spreadProps(__spreadValues({ id, title }, metadata), { lineage, addedAt, archive, records: [{ key, value: raw }] });
-      if (previous) entries[index] = next;
+      if (match) entries[match.index] = next;
       else entries.push(next);
     }
     if (library.count - library.entries.length + entries.length > limits.maxSessions || bytes > limits.maxMegabytes * LIBRARY_MEGABYTE) {
       throw new Error("Library full (" + limits.maxSessions.toLocaleString() + " sessions / " + limits.maxMegabytes + " MB). Raise Storage limits or export and remove sessions before saving more. Updates also need temporary space.");
     }
-    return writes;
+    return { writes, unchangedIds };
   }
   function finalizeLibraryWrites(writes) {
     for (const write of writes) for (const old of write.replaces) {
@@ -3415,13 +3473,9 @@ underlying system, so should run in the browser, Node, or Plask.
     }
   }
   function keepSessionInLibrary(archive, title = "", reader2 = null) {
-    const library = reader2 ? reader2.read() : readSessionLibrary(), clean = validateSessionFile(archive);
-    const writes = planLibraryAdditions([{ archive: clean, title }], library);
-    if (!writes.length) return {
-      added: false,
-      updated: false,
-      id: library.entries.find((entry) => compareLibrarySessions(entry.archive, clean) !== null).id
-    };
+    const library = reader2 ? reader2.read() : readSessionLibrary();
+    const { writes, unchangedIds } = planLibraryChanges([{ archive, title }], library);
+    if (!writes.length) return { added: false, updated: false, id: unchangedIds[0] };
     function unchangedSource() {
       for (const old of writes[0].replaces) if (GM_getValue(old.key, void 0) !== old.value) {
         throw new Error("This session changed in another tab. Refresh or retry keeping it.");
@@ -3710,7 +3764,7 @@ underlying system, so should run in the browser, Node, or Plask.
   function buildLiveDisplayFrame() {
     return runtime.restoredDisplayFrame || liveDisplayData(runtime, Object.keys(runtime.TIERS));
   }
-  function buildPanelDisplayModel(frame) {
+  function buildPanelDisplayModel(frame, { includeHistory = true } = {}) {
     const displayHighs = {};
     const highlights = __spreadValues({}, frame.isPlayback || frame.isRestored ? frame.playbackNewHighTiers : runtime.newHighTiers);
     if (runtime.highMode === "ath") for (const key of Object.keys(highlights)) delete highlights[key];
@@ -3739,7 +3793,7 @@ underlying system, so should run in the browser, Node, or Plask.
       anonymousCount: frame.anonymousCount,
       fullRoomTotal: frame.fullRoomTotal,
       roomTotalHigh: frame.roomTotalHigh,
-      history: captureDisplayHistory(frame.history),
+      history: includeHistory ? captureDisplayHistory(frame.history) : null,
       historyEndIndex: frame.historyEndIndex,
       isPlayback: frame.isPlayback === true,
       isRestored: frame.isRestored === true,
@@ -4407,7 +4461,7 @@ underlying system, so should run in the browser, Node, or Plask.
   }
   function renderDisplayFrame(frame) {
     presentationEffects.refreshOptions();
-    paintPanelFrame(buildPanelDisplayModel(frame));
+    paintPanelFrame(buildPanelDisplayModel(frame, { includeHistory: runtime.isMinimized }));
   }
   function updateTrendDisplay() {
     if (runtime.presentationMode === "PLAYBACK") return;
@@ -5826,8 +5880,9 @@ underlying system, so should run in the browser, Node, or Plask.
 
   // src/user-list-data.js
   function parseGetChatUserListResponse(text) {
-    if (typeof text !== "string" || !text.trim()) throw new Error("Empty API response");
-    var parts = text.trim().split(",");
+    var trimmed = typeof text === "string" ? text.trim() : "";
+    if (!trimmed) throw new Error("Empty API response");
+    var parts = trimmed.split(",");
     if (!/^\d+$/.test(parts[0])) throw new Error("Invalid API anonymous count");
     var anonymousCount = Number(parts[0]);
     if (!Number.isSafeInteger(anonymousCount)) throw new Error("Unsafe API anonymous count");
@@ -5842,11 +5897,11 @@ underlying system, so should run in the browser, Node, or Plask.
     var parsedUsers = [];
     var unknownClasses = /* @__PURE__ */ Object.create(null);
     var unknownGenders = /* @__PURE__ */ Object.create(null);
+    var usernamePattern = /^[A-Za-z0-9_-]{2,30}$/;
+    var fieldPattern = /^[^\s|,<>\x00-\x1f]+$/;
     for (var i = firstUser; i < parts.length; i++) {
       var fields = parts[i].split("|");
-      if (fields.length !== 4 || !/^[A-Za-z0-9_-]{2,30}$/.test(fields[0]) || fields.slice(1).some(function(field) {
-        return !/^[^\s|,<>\x00-\x1f]+$/.test(field);
-      })) {
+      if (fields.length !== 4 || !usernamePattern.test(fields[0]) || !fieldPattern.test(fields[1]) || !fieldPattern.test(fields[2]) || !fieldPattern.test(fields[3])) {
         throw new Error("Malformed API record at index " + i);
       }
       var username = fields[0];
@@ -13122,13 +13177,14 @@ underlying system, so should run in the browser, Node, or Plask.
   function saveSession(model, flushLibrary = false) {
     if (!model || model === "unknown") return;
     try {
-      var result = getSessionWriteStatus(model);
-      if (result.status === "ready") {
+      var savedAt = null;
+      var result = writeSessionRecord(model, () => {
         prepareSessionHighsForSave();
-        var saveData = {
+        savedAt = Date.now();
+        return {
           schemaVersion: runtime.STORAGE_SCHEMA_VERSION,
           producerVersion: runtime.TIERSCOPE_VERSION,
-          timestamp: Date.now(),
+          timestamp: savedAt,
           history: runtime.history,
           tierHighTimes: runtime.tierHighTimes,
           withTokensHighTime: runtime.withTokensHighTime,
@@ -13155,8 +13211,7 @@ underlying system, so should run in the browser, Node, or Plask.
           trendComparisonMode: runtime.trendComparisonMode,
           autoTrendEscalation: runtime.autoTrendEscalation
         };
-        result = writeSessionRecord(model, saveData);
-      }
+      });
       if (result.status === "reset") {
         runtime.sessionStorageNotice = result.message;
         updateAcquisitionStatus();
@@ -13173,7 +13228,7 @@ underlying system, so should run in the browser, Node, or Plask.
       return { status: "failed", error: e.message || String(e) };
     } finally {
       keepFavoriteSession(model, flushLibrary);
-      publishLiveModelSource((result == null ? void 0 : result.status) === "saved" ? saveData.timestamp : null);
+      publishLiveModelSource((result == null ? void 0 : result.status) === "saved" ? savedAt : null);
       try {
         updateAcquisitionStatus();
         refreshPanelOptions();
@@ -14621,7 +14676,7 @@ underlying system, so should run in the browser, Node, or Plask.
 
   // src/bootstrap.js
   function initializeRuntime() {
-    runtime.TIERSCOPE_VERSION = "3.33.0-beta.2";
+    runtime.TIERSCOPE_VERSION = "3.33.0-beta.3";
     runtime.API_TIMEOUT_MS = 1e4;
     runtime.DEFAULT_API_INTERVAL_SECONDS = 60;
     runtime.DOM_FALLBACK_INTERVAL_SECONDS = 60;

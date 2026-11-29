@@ -565,6 +565,7 @@ A room-level storage access failure can still make saving read-only. Individual 
 
 | Version | Notes |
 | --- | --- |
+| **3.33.0-beta.3** | Reduce work after a scan by reusing validation of unchanged saved records, trimming automatic Library save work, and skipping unused history copies and temporary user arrays. |
 | **3.33.0-beta.2** | Start new comparisons at Full range. Open Chart only at the plot with session and line selection controls above it, so they are available by scrolling up. |
 | **3.33.0-beta.1** | Automatically add new Live models after their first sample. Keep unchecked models, hidden lines, and an existing zoom and pin when new lines join. In Saved sessions, emphasize the newest or ongoing session and fade the rest from 75% to 25% before the 12% gray history. |
 | **3.32.1** | Fade the newest 30 historical lines from 100% to 25% opacity so older colored traces compete less in crowded comparisons. |
