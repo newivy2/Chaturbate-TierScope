@@ -13,7 +13,7 @@ const statusNames = {tracking: 'Tracking', paused: 'Paused', stopped: 'Stopped',
 
 export function createLiveComparisonState() {
     return {selected: new Set(), choices: new Map(), known: new Map(), snapshots: new Map(), colors: new Map(),
-        autoPicked: false, frozen: false, frozenAt: 0, windowMs: 3600000, pickerOpen: false, query: '', rowLimit: MODEL_PAGE_SIZE,
+        excludedRooms: new Set(), frozen: false, frozenAt: 0, windowMs: 3600000, pickerOpen: false, query: '', rowLimit: MODEL_PAGE_SIZE,
         reportPage: 0, chartState: null, chartIds: [], hiddenSources: new Set()};
 }
 
@@ -39,7 +39,7 @@ export function renderLiveModelsComparison(parent, {state, getMetric, metricCont
     button(controls, 'Refresh sources', () => refresh(true), 'tools-live-refresh');
     const clearInactive = button(controls, 'Clear stopped/stale', () => {
         try {
-            dismissComparisonSources(clearableSources); state.autoPicked = true; plotSignature = ''; refresh();
+            dismissComparisonSources(clearableSources); plotSignature = ''; refresh();
         } catch (error) {status.textContent = 'Some entries could not be cleared: ' + error.message;}
     }, 'tools-live-clear-inactive');
     clearInactive.title = 'Hide stopped, stale and closed comparison entries. Saved recordings and active tracking are preserved.';
@@ -53,19 +53,22 @@ export function renderLiveModelsComparison(parent, {state, getMetric, metricCont
     const chooser = node(root, 'details'); chooser.id = 'tools-live-chooser'; chooser.open = state.pickerOpen;
     chooser.ontoggle = () => {if (!disposed) state.pickerOpen = chooser.open;};
     const chooserTitle = node(chooser, 'summary', 'Models being tracked');
-    node(chooser, 'p', 'Choose the models to compare. When a model is open in several tabs, the session with the most samples is used. Ties keep the current source. Tracking status and sample age are shown separately.', 'tools-muted');
+    node(chooser, 'p', 'New models join automatically after their first sample. Uncheck a model to keep it out. When a model is open in several tabs, the session with the most samples is used. Ties keep the current source.', 'tools-muted');
     const selectionControls = node(chooser, 'div', undefined, 'tools-actions');
     const selectAll = button(selectionControls, 'Select all', () => {
-        state.autoPicked = true;
         for (const room of currentGroups.keys()) {
             const source = state.known.get(state.choices.get(room));
-            if (eligible(source)) state.selected.add(source.id);
+            if (!eligible(source)) continue;
+            state.excludedRooms.delete(room);
+            state.selected.add(source.id);
         }
         plotSignature = ''; refresh();
     }, 'tools-live-select-all');
     const clearSelection = button(selectionControls, 'Clear', () => {
-        state.autoPicked = true; state.selected.clear(); plotSignature = ''; refresh();
+        for (const room of currentGroups.keys()) state.excludedRooms.add(room);
+        state.selected.clear(); plotSignature = ''; refresh();
     }, 'tools-live-clear');
+    clearSelection.title = 'Deselect the models currently listed, including those waiting for their first sample. New models can still join.';
     const searchLabel = node(selectionControls, 'label', 'Find model '), search = node(searchLabel, 'input');
     search.type = 'search'; search.id = 'tools-live-search'; search.value = state.query; search.setAttribute('aria-label', 'Find live models');
     search.oninput = () => {state.query = search.value; state.rowLimit = MODEL_PAGE_SIZE; updateRows(currentGroups, Date.now());};
@@ -114,9 +117,14 @@ export function renderLiveModelsComparison(parent, {state, getMetric, metricCont
         chartHost.replaceChildren();
     }
     function choose(source, checked) {
-        state.autoPicked = true;
         if (!source) return;
-        if (checked) state.selected.add(source.id); else state.selected.delete(source.id);
+        if (checked) {
+            state.excludedRooms.delete(source.room);
+            state.selected.add(source.id);
+        } else {
+            state.excludedRooms.add(source.room);
+            state.selected.delete(source.id);
+        }
         plotSignature = ''; userNotice = ''; refresh();
     }
     function sourceText(source, index, at) {
@@ -145,7 +153,7 @@ export function renderLiveModelsComparison(parent, {state, getMetric, metricCont
                     state.choices.set(room, select.value);
                     if (state.hiddenSources.has(old)) state.hiddenSources.add(select.value); else state.hiddenSources.delete(select.value);
                     if (checked) state.selected.add(select.value);
-                    state.autoPicked = true; plotSignature = ''; userNotice = ''; refresh();
+                    plotSignature = ''; userNotice = ''; refresh();
                 };
             }
         }
@@ -170,7 +178,7 @@ export function renderLiveModelsComparison(parent, {state, getMetric, metricCont
         selectAll.disabled = state.frozen || ![...groups.keys()].some(room => {
             const source = state.known.get(state.choices.get(room)); return eligible(source) && !state.selected.has(source.id);
         });
-        clearSelection.disabled = state.frozen || !state.selected.size;
+        clearSelection.disabled = state.frozen || ![...groups.keys()].some(room => !state.excludedRooms.has(room));
         matches.textContent = (query ? filtered.length + ' matching models' : groups.size + ' models') +
             ' · ' + state.selected.size + ' selected' + (filtered.length > visible.length ? ' · showing ' + visible.length : '');
         moreModels.hidden = visible.length >= filtered.length;
@@ -200,11 +208,13 @@ export function renderLiveModelsComparison(parent, {state, getMetric, metricCont
         if (!same) {
             clearChart();
             // Visibility belongs to the source, not its current legend index.
-            // Keep choices for removed sources so reselecting one restores it.
-            state.chartState = {...state.chartState, start: 0, end: data.axisMs, cursor: 0, pinned: false,
-                axisMs: data.axisMs, axisMode: 'live', originAt: data.originAt, sourceIds: ids,
+            // Appending new sources should keep the existing viewport and pin.
+            const appending = state.chartState && state.chartIds.length && state.chartIds.every((id, index) => ids[index] === id);
+            const viewport = appending ? state.chartState : {start: 0, end: data.axisMs, cursor: 0, pinned: false,
+                axisMs: data.axisMs, axisMode: 'live', originAt: data.originAt, followingFull: true};
+            state.chartState = {...state.chartState, ...viewport, sourceIds: ids,
                 hidden: ids.flatMap((id, index) => state.hiddenSources.has(id) ? [index] : [])};
-            state.reportPage = 0; resetRange = true;
+            if (!appending) {state.reportPage = 0; resetRange = true;}
         }
         state.colors = allocateLiveModelColors(selected.map(source => source.room), state.colors, currentRoom);
         const config = {originAt: data.originAt, sourceIds: ids, fitVisibleRange: state.windowMs === Infinity, allowAllHidden: true,
@@ -296,10 +306,12 @@ export function renderLiveModelsComparison(parent, {state, getMetric, metricCont
                     state.choices.set(room, preferred.id);
                 } else if (!choice) state.choices.set(room, entries[0].id);
             }
-            if (!state.autoPicked) {
-                const initial = [...groups].map(([room]) => state.known.get(state.choices.get(room)))
-                    .filter(eligible);
-                if (initial.length) {initial.forEach(source => state.selected.add(source.id)); state.autoPicked = true;}
+            if (!state.frozen && !result.error) {
+                for (const room of groups.keys()) {
+                    if (state.excludedRooms.has(room)) continue;
+                    const source = available.get(state.choices.get(room));
+                    if (eligible(source)) state.selected.add(source.id);
+                }
             }
             currentGroups = groups;
             updateRows(groups, at);

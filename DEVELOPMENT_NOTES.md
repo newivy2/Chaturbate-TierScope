@@ -565,6 +565,7 @@ A room-level storage access failure can still make saving read-only. Individual 
 
 | Version | Notes |
 | --- | --- |
+| **3.33.0-beta.1** | Automatically add new Live models after their first sample. Keep unchecked models, hidden lines, and an existing zoom and pin when new lines join. In Saved sessions, emphasize the newest or ongoing session and fade the rest from 75% to 25% before the 12% gray history. |
 | **3.32.1** | Fade the newest 30 historical lines from 100% to 25% opacity so older colored traces compete less in crowded comparisons. |
 | **3.32.0** | Release Compare without watching for multiple rooms, with per-room Stop, cross-tab ownership, three-hour recovery and stopped/stale cleanup. Standardize chart ranges, preserve selections, and keep the newest 30 sessions in color. |
 | **3.32.0-beta.6** | Compare the newest 30 sessions in color, with progressively faded historical lines and faint gray from session 31. Ongoing tracking stays solid and opaque. Saved, stopped and stale sessions use dashed lines. |

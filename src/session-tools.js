@@ -510,13 +510,9 @@ export function openSessionTools(focusTarget) {
                     const state = await startPersistentBackgroundComparison(input.value);
                     if (!current()) return;
                     backgroundRoomDraft = state.room;
-                    const firstSelection = !liveModelsState.autoPicked;
-                    liveModelsState.autoPicked = true;
                     liveModelsState.frozen = false; liveModelsState.chartState = null;
-                    if (firstSelection) {
-                        if (getModelName() !== 'unknown') pendingBackgroundSelection.add(getModelName().toLowerCase());
-                        for (const tracked of getPersistentBackgroundComparisonStates()) if (tracked.active) pendingBackgroundSelection.add(tracked.room);
-                    } else pendingBackgroundSelection.add(state.room);
+                    liveModelsState.excludedRooms.delete(state.room);
+                    pendingBackgroundSelection.add(state.room);
                     selectBackgroundComparisons(); compareMode = 'live'; render('compare');
                 } catch (error) {if (input.isConnected) {input.setCustomValidity(error.message); input.reportValidity();}}
                 finally {input.disabled = false; start.disabled = false;}
@@ -568,12 +564,24 @@ export function openSessionTools(focusTarget) {
         }
     }
     function selectBackgroundComparisons() {
+        if (!pendingBackgroundSelection.size || liveModelsState.frozen) return;
         const {sources} = readLiveModelSources(true);
         for (const room of pendingBackgroundSelection) {
+            if (liveModelsState.excludedRooms.has(room)) {pendingBackgroundSelection.delete(room); continue;}
             const candidates = sources.filter(source => source.room === room && !['reset', 'unavailable', 'stale'].includes(source.status));
             candidates.sort((a, b) => b.sampleCount - a.sampleCount || (b.sampleAt || 0) - (a.sampleAt || 0) || a.id.localeCompare(b.id));
             const chosen = candidates[0];
-            if (chosen) {liveModelsState.selected.add(chosen.id); liveModelsState.choices.set(room, chosen.id); pendingBackgroundSelection.delete(room);}
+            if (chosen) {
+                const previous = liveModelsState.choices.get(room);
+                if (previous !== chosen.id) {
+                    liveModelsState.selected.delete(previous);
+                    if (liveModelsState.hiddenSources.has(previous)) liveModelsState.hiddenSources.add(chosen.id);
+                    else liveModelsState.hiddenSources.delete(chosen.id);
+                }
+                liveModelsState.selected.add(chosen.id);
+                liveModelsState.choices.set(room, chosen.id);
+                pendingBackgroundSelection.delete(room);
+            }
         }
     }
     function compareLiveWithPrevious() {

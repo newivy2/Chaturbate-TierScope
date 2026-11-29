@@ -12,7 +12,7 @@ Live viewing does not require favorites or automatic keeping. Sessions enter the
 
 ## Select models
 
-There is no separate model-count limit; available comparisons depend on browser resources. Available models with samples are selected initially. Expand **Models being tracked** to review statuses or check models that appear later. The chooser starts folded to give the chart priority. The metric strip switches between Room audience, Registered viewers, Viewers with tokens and the existing tiers.
+There is no separate model-count limit. Available comparisons depend on browser resources. In the 3.33.0 beta, newly discovered models join the comparison after their first accepted sample. Expand **Models being tracked** to review statuses or uncheck a model. **Clear** deselects the models already listed, including those waiting for a sample. New models can still join. Unchecked models and hidden chart lines stay as chosen while Library is open. The chooser starts folded to give the chart priority. The metric strip switches between Room audience, Registered viewers, Viewers with tokens and the existing tiers.
 
 When one model is open in several tabs, TierScope uses the available session with the **most samples**, without adding or merging their histories. An equal sample count keeps the current source. If the selected tab closes or becomes stale, an available sibling can supply the line. This room’s selected model stays pink; other source colors remain stable as models are added or removed.
 
@@ -26,7 +26,7 @@ A deliberate Reset or new session in the same tab has a separate identity. Its p
 - Every line ends at its last accepted sample. Recording gaps stay gaps; a previous count is never extended to the current time to suggest a fresh scan.
 - The table reports each displayed snapshot's latest accepted count, timestamp and sample count. It does not total audiences across rooms.
 
-**Freeze comparison** holds the displayed snapshots and inspection state. Source status and sample age continue to update. Change the metric or chart range while frozen, or choose **Resume comparison** to catch up with the latest published samples. Source selection is disabled while frozen.
+**Freeze comparison** holds the displayed snapshots and inspection state. Source status and sample age continue to update. Change the metric or chart range while frozen. **Resume comparison** catches up with published samples and adds eligible models that arrived while frozen. Source selection is disabled while frozen.
 
 ## Status and recovery
 

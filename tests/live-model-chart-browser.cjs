@@ -88,15 +88,16 @@ window.chartFixture={renderAnalysisChart,buildLiveModelSeries};`, resolveDir: pa
         const savedStyles = await page.locator('.tools-chart-legend label').evaluateAll(nodes => nodes.map(node => ({
             color: node.style.color, alpha: Number(node.querySelector('.tools-series-swatch').style.opacity)})));
         assert.equal(new Set(savedStyles.map(style => style.color)).size, 30, 'the newest thirty saved sessions have distinct colors');
-        savedStyles.forEach((style, rank) => assert(Math.abs(style.alpha - (1 - rank * 0.75 / 29)) < 1e-6,
-            'all thirty colored sessions fade evenly by age'));
+        const savedAlpha = rank => rank ? 0.75 - (rank - 1) * 0.5 / 28 : 1;
+        savedStyles.forEach((style, rank) => assert(Math.abs(style.alpha - savedAlpha(rank)) < 1e-6,
+            'saved history starts at 75% and fades to 25% after the newest opaque session'));
         assert(await page.locator('.tools-series-swatch').evaluateAll(nodes => nodes.every(node => node.style.borderTopStyle === 'dashed')),
             'saved snapshots use dashed strokes, including the newest');
         const savedStrokes = await page.evaluate(() => strokeLog);
         assert.equal(savedStrokes.length, 30, 'the canvas draws exactly thirty individual foreground strokes');
         assert.equal(new Set(savedStrokes.map(stroke => stroke.color)).size, 30, 'the actual foreground strokes have thirty distinct colors');
         assert(savedStrokes.every(stroke => stroke.dash.length > 0), 'the actual saved strokes are dashed');
-        savedStrokes.forEach((stroke, position) => assert(Math.abs(stroke.alpha - (1 - (29 - position) * 0.75 / 29)) < 1e-6));
+        savedStrokes.forEach((stroke, position) => assert(Math.abs(stroke.alpha - savedAlpha(29 - position)) < 1e-6));
         await page.click('#tools-chart-lines-next');
         assert.match(await page.locator('#tools-chart-lines-status').textContent(), /Lines 31–60 of 60/);
         const backgroundStyles = await page.locator('.tools-chart-legend label').evaluateAll(nodes => nodes.map(node => ({
@@ -120,7 +121,35 @@ window.chartFixture={renderAnalysisChart,buildLiveModelSeries};`, resolveDir: pa
         assert.equal(await page.evaluate(() => chart.capture().linePage), 1);
         assert.equal(await page.evaluate(() => chart.capture().cursor), pagedState.cursor);
         assert.equal(await page.evaluate(() => chart.capture().start), pagedState.start);
+        // Ongoing sources keep their solid, opaque exception in Saved sessions,
+        // including an ongoing source older than the thirty colored ranks.
+        await page.evaluate(() => mountExpanded(35, 'elapsed', false,
+            Array.from({length: 35}, (_, index) => index === 0 ? {primary: true, live: true} : index === 31 ? {live: true} : {})));
+        const savedLine = index => page.locator('.tools-chart-legend label').filter({has: page.locator('[data-analysis-series="' + index + '"]')});
+        for (const [index, alpha, dash] of [[0, 1, 'solid'], [1, .75, 'dashed'], [29, .25, 'dashed']]) {
+            assert.equal(await savedLine(index).locator('.tools-series-swatch').evaluate(node => Number(node.style.opacity)), alpha);
+            assert.equal(await savedLine(index).locator('.tools-series-swatch').evaluate(node => node.style.borderTopStyle), dash);
+        }
+        await page.click('#tools-chart-lines-next');
+        assert.equal(await savedLine(30).locator('.tools-series-swatch').evaluate(node => Number(node.style.opacity)), .12);
+        assert.equal(await savedLine(31).locator('.tools-series-swatch').evaluate(node => Number(node.style.opacity)), 1);
+        assert.equal(await savedLine(31).locator('.tools-series-swatch').evaluate(node => node.style.borderTopStyle), 'solid');
+        const savedMixedStrokes = await page.evaluate(() => strokeLog);
+        assert.equal(savedMixedStrokes.filter(stroke => !stroke.dash.length).length, 2);
+        assert(savedMixedStrokes.filter(stroke => !stroke.dash.length).every(stroke => stroke.alpha === 1));
+        await page.evaluate(() => mountExpanded(35, 'elapsed', false,
+            Array.from({length: 35}, (_, index) => index === 31 ? {primary: true, live: true} : {})));
+        assert.equal(await savedLine(0).locator('.tools-series-swatch').evaluate(node => Number(node.style.opacity)), .75,
+            'a newest saved recording fades to 75% when an older ongoing session is the current source');
+        assert.equal(await savedLine(0).locator('.tools-series-swatch').evaluate(node => node.style.borderTopStyle), 'dashed');
+        assert.equal(await savedLine(29).locator('.tools-series-swatch').evaluate(node => Number(node.style.opacity)), .25);
+        await page.click('#tools-chart-lines-next');
+        assert.equal(await savedLine(31).locator('.tools-series-swatch').evaluate(node => Number(node.style.opacity)), 1);
+        assert.equal(await savedLine(31).locator('.tools-series-swatch').evaluate(node => node.style.borderTopStyle), 'solid');
         await page.evaluate(() => mountExpanded(60, 'timeline'));
+        await page.fill('#tools-chart-line-search', 'model_58 ·');
+        assert(Math.abs(Number(await page.locator('.tools-series-swatch').evaluate(node => node.style.opacity))-(1-.75/29))<1e-6,
+            'Recent keeps its existing second-session fade rather than the Saved 75% start');
         await page.fill('#tools-chart-line-search', 'model_59');
         assert.equal(await page.locator('.tools-series-swatch').evaluate(node => node.style.opacity), '1', 'original dates own rolling-window ranks');
         assert.equal(await page.locator('.tools-series-swatch').evaluate(node => node.style.borderTopStyle), 'dashed');
@@ -164,6 +193,8 @@ window.chartFixture={renderAnalysisChart,buildLiveModelSeries};`, resolveDir: pa
         }
         for (const index of [2, 3]) assert.equal(await mixedLine(index).locator('.tools-series-swatch').evaluate(node => node.style.borderTopStyle), 'dashed',
             'stopped or stale traces on a Live axis use dashed strokes');
+        assert(Math.abs(Number(await mixedLine(2).locator('.tools-series-swatch').evaluate(node => node.style.opacity))-(1-2*.75/29))<1e-6,
+            'inactive Live traces retain their existing age curve');
         const mixedStrokes = await page.evaluate(() => strokeLog);
         assert.equal(mixedStrokes.filter(stroke => !stroke.dash.length).length, 2,
             'actual Live canvas strokes remain solid only for ongoing sources');

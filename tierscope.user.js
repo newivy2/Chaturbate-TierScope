@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         TierScope - Chaturbate Viewers Visualizer
 // @namespace    http://tampermonkey.net/
-// @version      3.32.1
+// @version      3.33.0-beta.1
 // @description  TierScope - Viewer visualizer with trend tracking, reports, and GIF export
 // @author       newivy
 // @match        https://chaturbate.com/*
@@ -5600,6 +5600,12 @@ underlying system, so should run in the browser, Node, or Plask.
     const remaining = (COMPARISON_FOREGROUND_COUNT - 1 - rank) / (COMPARISON_FOREGROUND_COUNT - 1);
     return minimum + (1 - minimum) * remaining;
   }
+  function savedComparisonOpacity(rank, fadeStartRank = 1) {
+    if (rank < fadeStartRank) return 1;
+    if (rank >= COMPARISON_FOREGROUND_COUNT) return COMPARISON_BACKGROUND_OPACITY;
+    const remaining = (COMPARISON_FOREGROUND_COUNT - 1 - rank) / (COMPARISON_FOREGROUND_COUNT - 1 - fadeStartRank);
+    return 0.25 + 0.5 * remaining;
+  }
   function comparisonSeriesOrder(series, rankTimes) {
     const at = (index) => {
       var _a;
@@ -8876,7 +8882,9 @@ underlying system, so should run in the browser, Node, or Plask.
         if (axisMode === "live") return (_b = (_a2 = config.colorIndices) == null ? void 0 : _a2[index]) != null ? _b : index;
         return rank + Number(reservePink);
       });
-      opacities = ranks.map((rank, index) => trackedSeries[index] ? 1 : comparisonOpacity(rank));
+      const savedAxis = axisMode === "elapsed" || axisMode === "clock";
+      const savedFadeStart = trackedSeries.includes(true) && !trackedSeries[newest] ? 0 : 1;
+      opacities = ranks.map((rank, index) => trackedSeries[index] ? 1 : savedAxis ? savedComparisonOpacity(rank, savedFadeStart) : comparisonOpacity(rank));
     }
     refreshSeriesStyling();
     const legendLabels = /* @__PURE__ */ new Map(), rows = /* @__PURE__ */ new Map();
@@ -9391,7 +9399,7 @@ underlying system, so should run in the browser, Node, or Plask.
       known: /* @__PURE__ */ new Map(),
       snapshots: /* @__PURE__ */ new Map(),
       colors: /* @__PURE__ */ new Map(),
-      autoPicked: false,
+      excludedRooms: /* @__PURE__ */ new Set(),
       frozen: false,
       frozenAt: 0,
       windowMs: 36e5,
@@ -9427,7 +9435,6 @@ underlying system, so should run in the browser, Node, or Plask.
     const clearInactive = toolButton(controls, "Clear stopped/stale", () => {
       try {
         dismissComparisonSources(clearableSources);
-        state.autoPicked = true;
         plotSignature = "";
         refresh();
       } catch (error) {
@@ -9458,23 +9465,25 @@ underlying system, so should run in the browser, Node, or Plask.
       if (!disposed) state.pickerOpen = chooser.open;
     };
     const chooserTitle = toolNode(chooser, "summary", "Models being tracked");
-    toolNode(chooser, "p", "Choose the models to compare. When a model is open in several tabs, the session with the most samples is used. Ties keep the current source. Tracking status and sample age are shown separately.", "tools-muted");
+    toolNode(chooser, "p", "New models join automatically after their first sample. Uncheck a model to keep it out. When a model is open in several tabs, the session with the most samples is used. Ties keep the current source.", "tools-muted");
     const selectionControls = toolNode(chooser, "div", void 0, "tools-actions");
     const selectAll = toolButton(selectionControls, "Select all", () => {
-      state.autoPicked = true;
       for (const room2 of currentGroups.keys()) {
         const source = state.known.get(state.choices.get(room2));
-        if (eligible(source)) state.selected.add(source.id);
+        if (!eligible(source)) continue;
+        state.excludedRooms.delete(room2);
+        state.selected.add(source.id);
       }
       plotSignature = "";
       refresh();
     }, "tools-live-select-all");
     const clearSelection = toolButton(selectionControls, "Clear", () => {
-      state.autoPicked = true;
+      for (const room2 of currentGroups.keys()) state.excludedRooms.add(room2);
       state.selected.clear();
       plotSignature = "";
       refresh();
     }, "tools-live-clear");
+    clearSelection.title = "Deselect the models currently listed, including those waiting for their first sample. New models can still join.";
     const searchLabel = toolNode(selectionControls, "label", "Find model "), search = toolNode(searchLabel, "input");
     search.type = "search";
     search.id = "tools-live-search";
@@ -9558,10 +9567,14 @@ underlying system, so should run in the browser, Node, or Plask.
       chartHost.replaceChildren();
     }
     function choose(source, checked) {
-      state.autoPicked = true;
       if (!source) return;
-      if (checked) state.selected.add(source.id);
-      else state.selected.delete(source.id);
+      if (checked) {
+        state.excludedRooms.delete(source.room);
+        state.selected.add(source.id);
+      } else {
+        state.excludedRooms.add(source.room);
+        state.selected.delete(source.id);
+      }
       plotSignature = "";
       userNotice = "";
       refresh();
@@ -9606,7 +9619,6 @@ underlying system, so should run in the browser, Node, or Plask.
             if (state.hiddenSources.has(old)) state.hiddenSources.add(select.value);
             else state.hiddenSources.delete(select.value);
             if (checked) state.selected.add(select.value);
-            state.autoPicked = true;
             plotSignature = "";
             userNotice = "";
             refresh();
@@ -9637,7 +9649,7 @@ underlying system, so should run in the browser, Node, or Plask.
         const source = state.known.get(state.choices.get(room2));
         return eligible(source) && !state.selected.has(source.id);
       });
-      clearSelection.disabled = state.frozen || !state.selected.size;
+      clearSelection.disabled = state.frozen || ![...groups.keys()].some((room2) => !state.excludedRooms.has(room2));
       matches.textContent = (query ? filtered.length + " matching models" : groups.size + " models") + " · " + state.selected.size + " selected" + (filtered.length > visible.length ? " · showing " + visible.length : "");
       moreModels.hidden = visible.length >= filtered.length;
       moreModels.textContent = "Show " + Math.min(MODEL_PAGE_SIZE, filtered.length - visible.length) + " more models";
@@ -9678,7 +9690,8 @@ underlying system, so should run in the browser, Node, or Plask.
       const same = state.chartIds.length === ids.length && ids.every((id, index) => state.chartIds[index] === id);
       if (!same) {
         clearChart();
-        state.chartState = __spreadProps(__spreadValues({}, state.chartState), {
+        const appending = state.chartState && state.chartIds.length && state.chartIds.every((id, index) => ids[index] === id);
+        const viewport = appending ? state.chartState : {
           start: 0,
           end: data.axisMs,
           cursor: 0,
@@ -9686,11 +9699,16 @@ underlying system, so should run in the browser, Node, or Plask.
           axisMs: data.axisMs,
           axisMode: "live",
           originAt: data.originAt,
+          followingFull: true
+        };
+        state.chartState = __spreadProps(__spreadValues(__spreadValues({}, state.chartState), viewport), {
           sourceIds: ids,
           hidden: ids.flatMap((id, index) => state.hiddenSources.has(id) ? [index] : [])
         });
-        state.reportPage = 0;
-        resetRange = true;
+        if (!appending) {
+          state.reportPage = 0;
+          resetRange = true;
+        }
       }
       state.colors = allocateLiveModelColors(selected.map((source) => source.room), state.colors, currentRoom);
       const config = {
@@ -9806,11 +9824,11 @@ underlying system, so should run in the browser, Node, or Plask.
             state.choices.set(room2, preferred.id);
           } else if (!choice) state.choices.set(room2, entries[0].id);
         }
-        if (!state.autoPicked) {
-          const initial = [...groups].map(([room2]) => state.known.get(state.choices.get(room2))).filter(eligible);
-          if (initial.length) {
-            initial.forEach((source) => state.selected.add(source.id));
-            state.autoPicked = true;
+        if (!state.frozen && !result.error) {
+          for (const room2 of groups.keys()) {
+            if (state.excludedRooms.has(room2)) continue;
+            const source = available.get(state.choices.get(room2));
+            if (eligible(source)) state.selected.add(source.id);
           }
         }
         currentGroups = groups;
@@ -11827,14 +11845,10 @@ underlying system, so should run in the browser, Node, or Plask.
             const state = await startPersistentBackgroundComparison(input.value);
             if (!current()) return;
             backgroundRoomDraft = state.room;
-            const firstSelection = !liveModelsState.autoPicked;
-            liveModelsState.autoPicked = true;
             liveModelsState.frozen = false;
             liveModelsState.chartState = null;
-            if (firstSelection) {
-              if (getModelName() !== "unknown") pendingBackgroundSelection.add(getModelName().toLowerCase());
-              for (const tracked of getPersistentBackgroundComparisonStates()) if (tracked.active) pendingBackgroundSelection.add(tracked.room);
-            } else pendingBackgroundSelection.add(state.room);
+            liveModelsState.excludedRooms.delete(state.room);
+            pendingBackgroundSelection.add(state.room);
             selectBackgroundComparisons();
             compareMode = "live";
             render("compare");
@@ -11910,12 +11924,23 @@ underlying system, so should run in the browser, Node, or Plask.
       }
     }
     function selectBackgroundComparisons() {
+      if (!pendingBackgroundSelection.size || liveModelsState.frozen) return;
       const { sources } = readLiveModelSources(true);
       for (const room2 of pendingBackgroundSelection) {
+        if (liveModelsState.excludedRooms.has(room2)) {
+          pendingBackgroundSelection.delete(room2);
+          continue;
+        }
         const candidates = sources.filter((source) => source.room === room2 && !["reset", "unavailable", "stale"].includes(source.status));
         candidates.sort((a, b) => b.sampleCount - a.sampleCount || (b.sampleAt || 0) - (a.sampleAt || 0) || a.id.localeCompare(b.id));
         const chosen = candidates[0];
         if (chosen) {
+          const previous = liveModelsState.choices.get(room2);
+          if (previous !== chosen.id) {
+            liveModelsState.selected.delete(previous);
+            if (liveModelsState.hiddenSources.has(previous)) liveModelsState.hiddenSources.add(chosen.id);
+            else liveModelsState.hiddenSources.delete(chosen.id);
+          }
           liveModelsState.selected.add(chosen.id);
           liveModelsState.choices.set(room2, chosen.id);
           pendingBackgroundSelection.delete(room2);
@@ -14573,7 +14598,7 @@ underlying system, so should run in the browser, Node, or Plask.
 
   // src/bootstrap.js
   function initializeRuntime() {
-    runtime.TIERSCOPE_VERSION = "3.32.1";
+    runtime.TIERSCOPE_VERSION = "3.33.0-beta.1";
     runtime.API_TIMEOUT_MS = 1e4;
     runtime.DEFAULT_API_INTERVAL_SECONDS = 60;
     runtime.DOM_FALLBACK_INTERVAL_SECONDS = 60;

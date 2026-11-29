@@ -211,7 +211,8 @@ const source=instrument(prepareSource(fs.readFileSync(path.join(__dirname,'../ti
   assert.equal(style.dash,'solid');assert.equal(style.opacity,1);assert.equal(style.color,'rgb(180, 35, 112)','paused current-room metadata keeps its actual ongoing session pink in the bright theme');
   assert.equal((await historicalStyle('Earlier current-model session')).dash,'dashed','a smaller same-room publisher cannot style its older recording as current');
   await page.locator('#tools-content').evaluate(element=>element.scrollTop=0);await page.screenshot({path:'/tmp/tierscope-current-history-style-'+engine+'.png'});
-  await page.click('#tools-compare-live');await page.locator('#tools-live-chooser').evaluate(element=>element.open=true);await page.click('#tools-live-select-all');
+  await page.click('#tools-compare-live');await page.locator('#tools-live-chooser').evaluate(element=>element.open=true);
+  assert(await page.locator('[data-live-room="comparison_room"] [data-live-source]').isChecked(),'the newly discovered current room joins automatically');
   await page.fill('#tools-chart-line-search','comparison_room');
   assert.equal(await page.locator('.tools-chart-legend label').count(),1,
    'Current-room chart source missing: '+JSON.stringify(await page.evaluate(()=>ViewerTracker.__expanded.sources().sources.filter(source=>source.room==='comparison_room')))+'\n'+await page.locator('#tools-live-models').innerText());

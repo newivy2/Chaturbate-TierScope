@@ -33,6 +33,21 @@ const injected = prepareSource(fs.readFileSync(process.env.TIERSCOPE_SOURCE || p
             GM_setValue(source.recordKey,JSON.stringify(session));GM_setValue(key,{...source,lastSeenAt:Date.now(),sampleAt:Date.now(),sampleCount:4,
                 recordSavedAt:Date.now(),revision:'range-recent-model:4'});
         },
+        publishArrival(room){
+            const now=Date.now(),start=now-450000,end=now-30000;
+            const template=GM_getValue('tierscope:live:v1:source:range-medium-model');
+            const session=JSON.parse(GM_getValue(template.recordKey));
+            session.timestamp=now;session.sessionStartedAt=start;session.pausedElapsedTime=end-start;
+            session.history.timestamps=[start,Math.floor((start+end)/2),end];session.roomTotalHighTime=end;
+            const publisherId='range-'+room.replaceAll('_','-'),recordKey='tierscope:tab:v2:'+room+':'+publisherId;
+            validateSessionFile({format:runtime.SESSION_FILE_FORMAT,formatVersion:runtime.SESSION_FILE_VERSION,
+                producerVersion:runtime.TIERSCOPE_VERSION,room,session});
+            GM_setValue(recordKey,JSON.stringify(session));
+            GM_setValue('tierscope:live:v1:source:'+publisherId,{...template,id:publisherId+':'+room+':legacy@'+start,
+                publisherId,room,sessionId:'legacy@'+start,sessionStartedAt:start,lastSeenAt:now,sampleAt:end,
+                revision:publisherId+':3',recordKey,recordSavedAt:now});
+            GM_setValue('tierscope:live:v1:changed',{version:1,at:now,token:publisherId});
+        },
         cleanup(){shutdownBackgroundTracking();stopLiveModelSources();}
     },downloadTrackingReport: downloadTrackingReport,`);
 assert(injected.includes('capture: window.rangeChartCapture ='), 'the test copy exposes the existing chart capture surface');
@@ -52,7 +67,13 @@ const source = instrument(injected);
         await context.addInitScript(()=>{
             window.testNow=Date.UTC(2026,10,16,12);Date.now=()=>testNow;
             window.GM_getValue=(key,fallback)=>localStorage.getItem(key)===null?fallback:JSON.parse(localStorage.getItem(key));
-            window.GM_setValue=(key,value)=>localStorage.setItem(key,JSON.stringify(value));
+            let listenerId=0;const listeners=new Map();
+            window.GM_addValueChangeListener=(key,changed)=>{listeners.set(++listenerId,{key,changed});return listenerId;};
+            window.GM_removeValueChangeListener=id=>listeners.delete(id);
+            window.GM_setValue=(key,value)=>{
+                const previous=GM_getValue(key);localStorage.setItem(key,JSON.stringify(value));
+                for(const listener of listeners.values())if(listener.key===key)listener.changed(key,previous,value,false);
+            };
             window.GM_deleteValue=key=>localStorage.removeItem(key);window.GM_listValues=()=>Object.keys(localStorage);
         });
         await page.goto('https://tierscope.test/chart_host/');await page.addScriptTag({content:source});
@@ -145,11 +166,48 @@ const source = instrument(injected);
         assert.equal(updated.originAt+updated.start,zoomed.originAt+zoomed.start,'new samples preserve an explicitly zoomed absolute start');
         assert.equal(updated.originAt+updated.end,zoomed.originAt+zoomed.end,'new samples preserve an explicitly zoomed absolute end');
         assert.equal(updated.originAt+updated.cursor,zoomed.originAt+zoomed.cursor,'new samples preserve a pinned timestamp');
-        assert.equal(requests,0,'range and visibility controls add no API scans');
+
+        // An automatically discovered tab appends a trace without undoing a
+        // source exclusion, a hidden legend line or a pinned manual viewport.
+        await showChooser();await sourceCheck('medium_model').check();await lineCheck('medium_model').uncheck();
+        assert.equal(await sourceCheck('long_model').isChecked(),false);
+        await page.locator('#tools-analysis-chart').focus();await page.keyboard.press('End');await page.click('#tools-chart-zoom-in');
+        const beforeArrival=await chart(),choicesBeforeArrival=await selected();
+        const lineStyle=room=>page.locator('.tools-chart-legend label').filter({hasText:room}).evaluate(label=>({
+            color:label.style.color,dash:label.querySelector('.tools-series-swatch').style.borderTopStyle,
+            opacity:label.querySelector('.tools-series-swatch').style.opacity}));
+        const stylesBeforeArrival=await Promise.all(['medium_model','recent_model'].map(lineStyle));
+        const metricBeforeArrival=await page.locator('#tools-live-metric [aria-checked=true]').getAttribute('data-metric');
+        assert.equal(beforeArrival.pinned,true,'the regression starts with a pinned cursor');
+        await page.click('#tools-chart-only');
+        await page.waitForFunction(()=>document.getElementById('tierscope-session-tools').dataset.chartOnly==='true');
+        await page.evaluate(()=>ViewerTracker.__rangeTest.publishArrival('arriving_model'));
+        await page.waitForFunction(()=>document.querySelector('.tools-live-source[data-live-room="arriving_model"] input[data-live-source]')?.checked&&
+            [...document.querySelectorAll('.tools-chart-legend label')].some(label=>label.textContent.includes('arriving_model')));
+        const afterArrival=await chart();
+        assert.equal(afterArrival.sourceIds.length,beforeArrival.sourceIds.length+1,'a newly published source joins without a manual selection');
+        assert.equal(await sourceCheck('arriving_model').isChecked(),true);
+        assert.deepEqual((await selected()).filter(([room])=>room!=='arriving_model'),choicesBeforeArrival,
+            'automatic inclusion preserves all existing source checkbox choices');
+        assert.equal(await sourceCheck('long_model').isChecked(),false,'a new source cannot reselect an excluded model');
+        assert.equal(await lineCheck('medium_model').isChecked(),false,'a new source cannot show a hidden line');
+        assert.equal(await lineCheck('recent_model').isChecked(),true,'the existing visible line stays selected');
+        assert.deepEqual(await Promise.all(['medium_model','recent_model'].map(lineStyle)),stylesBeforeArrival,
+            'existing model colors, opacity and stroke style survive automatic inclusion');
+        assert.equal(afterArrival.originAt+afterArrival.start,beforeArrival.originAt+beforeArrival.start,'automatic inclusion retains the absolute zoom start');
+        assert.equal(afterArrival.originAt+afterArrival.end,beforeArrival.originAt+beforeArrival.end,'automatic inclusion retains the absolute zoom end');
+        assert.equal(afterArrival.originAt+afterArrival.cursor,beforeArrival.originAt+beforeArrival.cursor,'automatic inclusion retains the pinned timestamp');
+        assert.equal(afterArrival.pinned,true);
+        assert.equal(await page.locator('#tools-live-metric [aria-checked=true]').getAttribute('data-metric'),metricBeforeArrival);
+        assert.equal(await page.locator('#tierscope-session-tools').getAttribute('data-chart-only'),'true','automatic inclusion keeps chart-only view open');
+        await page.click('#tools-chart-only');
+        await page.waitForFunction(()=>document.getElementById('tierscope-session-tools').dataset.chartOnly==='false');
+        assert.equal(await lineCheck('medium_model').isChecked(),false,'expanding the chart retains the earlier hidden line');
+        assert.equal(requests,0,'range, visibility and automatic discovery add no API scans');
         assert.deepEqual(await library(),stored,'chart customization does not write recordings');
         assert.deepEqual(await page.evaluate(()=>ViewerTracker.__rangeTest.state()),original,'chart customization leaves the live owner unchanged');
         assert.deepEqual(errors,[]);await page.evaluate(()=>ViewerTracker.__rangeTest.cleanup());
         await context.close();
-        console.log(engine+': Full range follows selected visible recordings; presets retain source/line choices, stable identities and empty selections without scans or session changes');
+        console.log(engine+': Full range follows selected visible recordings; presets and automatic arrivals retain source/line choices, pinned zoom and chart-only view without scans or session changes');
     } finally {await browser.close();}
 })().catch(error=>{console.error(error);process.exitCode=1;});

@@ -126,12 +126,18 @@ test('mixed-model comparisons have no additional count restriction',async()=>{
 });
 
 
-test('comparison fading begins after the newest line, with moderate foreground and a faint background',async()=>{
- const {comparisonOpacity,COMPARISON_BACKGROUND_OPACITY}=await chart;
- const recent=Array.from({length:30},(_,i)=>comparisonOpacity(i));
- assert.equal(recent[0],1);assert.equal(recent.at(-1),.25);
- for(let i=1;i<recent.length;i++){assert(recent[i]<recent[i-1]);assert(recent[i]>.12);}
- for(let i=30;i<60;i++)assert.equal(comparisonOpacity(i),COMPARISON_BACKGROUND_OPACITY);
+test('saved comparison history starts at 75% after the newest line and fades to 25% before the gray background',async()=>{
+ const {savedComparisonOpacity,comparisonOpacity,COMPARISON_BACKGROUND_OPACITY}=await chart;
+ const saved=Array.from({length:30},(_,i)=>savedComparisonOpacity(i));
+ assert.equal(saved[0],1);assert.equal(saved[1],.75);assert.equal(saved[15],.5);assert.equal(saved.at(-1),.25);
+ for(let i=1;i<saved.length;i++){assert(saved[i]<saved[i-1]);assert(saved[i]>.12);}
+ for(let i=30;i<60;i++)assert.equal(savedComparisonOpacity(i),COMPARISON_BACKGROUND_OPACITY);
+ const withOlderOngoing=Array.from({length:30},(_,rank)=>savedComparisonOpacity(rank,0));
+ assert.equal(withOlderOngoing[0],.75);assert.equal(withOlderOngoing[29],.25);
+ for(let i=1;i<withOlderOngoing.length;i++)assert(withOlderOngoing[i]<withOlderOngoing[i-1]);
+ assert.equal(savedComparisonOpacity(30,0),.12);
+ assert(Math.abs(comparisonOpacity(1)-(1-.75/29))<1e-12,'Live and Recent retain their existing curve');
+ assert.equal(comparisonOpacity(29),.25);assert.equal(comparisonOpacity(30),.12);
 });
 
 test('comparison labels stay readable and source IDs remain usable past the alphabet',async()=>{
