@@ -14,7 +14,7 @@ Favorite models use their existing automatic-keeping consent and minimum recorde
 
 This is an experimental API-only feature. Chaturbate may refuse a room's data when its page is not open, or when access is restricted. TierScope reports access failures in the tracking list. Rooms request data through the authenticated room-list API. Access to a room can depend on your account and the site’s restrictions.
 
-Current Live Session shortcuts now read **Compare with previous**, **Compare all live sessions**, **Compare last 24h sessions**, and **Compare without watching**. Other comparison navigation labels remain unchanged.
+Current Live Session shortcuts include **Compare with previous**, **Compare all live sessions**, **Compare saved timeline**, and **Compare without watching**. In the 3.33.0 beta, Live models and Saved timeline start at **Full range**.
 
 The main panel, Live comparison and saved-model comparison share **15 minutes**, **1 hour**, **4 hours**, **12 hours**, **24 hours** and **Full range**, in that order. Existing 30-minute and 2-hour panel preferences or backups migrate to 1 hour and 4 hours respectively.
 

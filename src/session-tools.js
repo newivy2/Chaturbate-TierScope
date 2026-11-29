@@ -23,7 +23,6 @@ import { libraryShell } from './library-shell.js';
 import { createLiveComparisonState, renderLiveModelsComparison } from './live-model-comparison.js';
 import { readLiveModelSources } from './live-model-sources.js';
 import { createRecentComparisonState, renderRecentComparison } from './recent-comparison.js';
-import { RECENT_COMPARISON_MS } from './recent-comparison-data.js';
 import { migrateRecordingFavorites, readModelFavorites, readModelFavorite } from './library-models.js';
 import { createLibraryDrafts } from './library-drafts.js';
 import { renderLibraryBrowser, renderRecordingNotes } from './library-browser-view.js';
@@ -475,7 +474,7 @@ export function openSessionTools(focusTarget) {
         if (!replay) {
             const comparisons = node(card, 'div', undefined, 'tools-actions');
             button(comparisons, 'Compare all live sessions', openLiveComparison, 'tools-compare-live').title = 'Compare models being tracked in your open TierScope tabs and this Library.';
-            button(comparisons, 'Compare last 24h sessions', openRecentComparison, 'tools-compare-last24h').title = 'Compare all models with saved samples in the last 24 hours.';
+            button(comparisons, 'Compare saved timeline', openRecentComparison, 'tools-compare-last24h').title = 'Compare all models across the full range of saved samples.';
             backgroundComparisonControls(card, true);
         }
         if (replay) {
@@ -622,7 +621,7 @@ export function openSessionTools(focusTarget) {
         dialog.querySelector('#tools-live-models')?.scrollIntoView({block: 'nearest'});
     }
     function openRecentComparison() {
-        recentState.windowMs = RECENT_COMPARISON_MS;
+        recentState.windowMs = Infinity;
         compareMode = 'recent'; render('compare');
         dialog.querySelector('#tools-recent-comparison')?.scrollIntoView({block: 'nearest'});
     }
@@ -693,7 +692,7 @@ export function openSessionTools(focusTarget) {
             });
         }
         const actions = node(content, 'div', undefined, 'tools-actions tools-library-management'); actions.id = 'tools-library-management';
-        button(actions, 'Compare last 24h · all models', openRecentComparison, 'tools-last24h');
+        button(actions, 'Compare saved timeline · all models', openRecentComparison, 'tools-last24h');
         button(actions, 'Open saved file…', () => chooseFile(runtime.SESSION_FILE_MAX_BYTES, value => {
             openSessionReplay(validateSessionFile(value)); observedSignature = ''; refreshCurrent();
             tell('File opened in replay. Use Keep in library to store it here.');
@@ -988,7 +987,7 @@ export function openSessionTools(focusTarget) {
         if (comparing) {
             const mode = node(content, 'div', undefined, 'tools-actions tools-comparison-mode');
             mode.setAttribute('role', 'group'); mode.setAttribute('aria-label', 'Comparison source');
-            for (const [value, title] of [['saved', 'Saved sessions'], ['live', 'Live models'], ['recent', 'Last 24h']]) {
+            for (const [value, title] of [['saved', 'Saved sessions'], ['live', 'Live models'], ['recent', 'Saved timeline']]) {
                 const control = button(mode, title, () => {
                     if (value === 'saved') openSavedComparison(); else {compareMode = value; render('compare');}
                 }, 'tools-compare-' + value);
@@ -1205,7 +1204,7 @@ export function openSessionTools(focusTarget) {
                 if (counts.size) status = [...counts].map(([name, count]) => count + ' ' + name).join(' · ') + ' · ' + status;
                 sourceWarning = [...counts.keys()].some(name => !['paused', 'waiting'].includes(name));
             }
-            return {label: ({saved: 'Saved sessions', live: 'Live models', recent: 'Last 24h'})[compareMode] + ' · ' + ANALYSIS_METRICS[metric],
+            return {label: ({saved: 'Saved sessions', live: 'Live models', recent: 'Saved timeline'})[compareMode] + ' · ' + ANALYSIS_METRICS[metric],
                 status, warning: sourceWarning || (compareMode === 'recent' ? !!(recentState.notice || recentState.liveNotice) : /unavailable|stale|pending|failed/i.test(status))};
         },
         modeChanged: enabled => detachDock.setChartOnly(enabled), redraw: () => detachDock.redraw()

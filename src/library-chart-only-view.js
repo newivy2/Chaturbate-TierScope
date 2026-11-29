@@ -4,24 +4,24 @@ export function attachChartOnlyView(library, {getChart, describe, modeChanged, r
     const content = library.querySelector('#tools-content'), toggle = library.querySelector('#tools-chart-only');
     const subtitle = library.querySelector('#tools-compact-subtitle'), status = library.querySelector('#tools-compact-status');
     let compact = false, markedChart = null, path = [], controls = [], controlPath = [], previousScroll = 0, closed = false;
-    let frame = 0, aimAtChart = false, restoringScroll = false, userScroll = 0, activeMode = '';
+    let frame = 0, aimAtChart = false, restoringScroll = false, userScroll = 0, activeMode = '', empty = null;
     function scheduleLayout() {
         if (!closed && compact && !frame) frame = window.requestAnimationFrame(layout);
     }
     function layout() {
         frame = 0;
-        if (closed || !compact || !markedChart?.isConnected) return;
+        if (closed || !compact) return;
         const style = window.getComputedStyle(content), top = parseFloat(style.paddingTop) || 0, bottom = parseFloat(style.paddingBottom) || 0;
         // Size the plot from the scroll viewport, never its growing contents.
         const height = Math.max(200, Math.floor(content.clientHeight - top - bottom));
         const value = height + 'px';
         if (library.style.getPropertyValue('--compact-chart-height') !== value) library.style.setProperty('--compact-chart-height', value);
-        if (aimAtChart) {
+        if (aimAtChart && markedChart?.isConnected) {
             const scale = Number(library.dataset.renderScale) || 1;
             content.scrollTop += (markedChart.getBoundingClientRect().top - content.getBoundingClientRect().top) / scale - top;
             // A mode shortcut can be scrolled offscreen after its activation.
-            if (content.contains(document.activeElement)) markedChart.focus({preventScroll: true});
-        } else content.scrollTop = userScroll;
+            if (document.activeElement === toggle || content.contains(document.activeElement)) markedChart.focus({preventScroll: true});
+        } else content.scrollTop = aimAtChart ? 0 : userScroll;
         userScroll = content.scrollTop; aimAtChart = false; restoringScroll = false;
         redraw();
     }
@@ -38,13 +38,21 @@ export function attachChartOnlyView(library, {getChart, describe, modeChanged, r
         controlPath.forEach(node => {delete node.dataset.compactControlPath;}); controlPath = [];
     }
     function chartControls(chart) {
-        const nodes = [...content.querySelectorAll('.tools-comparison-mode, .tools-metric-strip, #tools-comparison-range')];
+        const nodes = [...content.querySelectorAll('.tools-comparison-mode, .tools-metric-strip, #tools-comparison-range, #tools-recording-picker, #tools-live-chooser')];
         for (const id of ['tools-live-window', 'tools-recent-range', 'tools-compare-axis']) {
             const select = content.querySelector('#' + id);
             if (select) nodes.push(select.closest('label') || select);
         }
-        const zoom = chart.parentElement.querySelector(':scope > .tools-actions');
-        if (zoom) nodes.push(zoom);
+        if (chart) {
+            const host = chart.parentElement;
+            const zoom = host.querySelector(':scope > .tools-actions');
+            if (zoom) nodes.push(zoom);
+            for (const selector of ['#tools-chart-lines', '.tools-chart-legend']) {
+                const control = host.querySelector(selector);
+                if (control) nodes.push(control);
+            }
+        }
+        if (empty?.isConnected) nodes.push(empty);
         return nodes;
     }
     function setMode(enabled) {
@@ -52,11 +60,11 @@ export function attachChartOnlyView(library, {getChart, describe, modeChanged, r
         if (enabled) previousScroll = content.scrollTop;
         compact = enabled; library.dataset.chartOnly = String(compact);
         toggle.textContent = compact ? 'Expand' : 'Chart only';
-        toggle.title = compact ? 'Restore the full Library' : 'Keep only the current comparison chart visible';
+        toggle.title = compact ? 'Restore the full Library' : 'Show the comparison chart with session controls above it';
         toggle.setAttribute('aria-pressed', String(compact));
         toggle.setAttribute('aria-label', compact ? 'Expand Library' : 'Show comparison chart only');
         if (!compact) {
-            clearPath(); activeMode = ''; aimAtChart = false; restoringScroll = false;
+            clearPath(); if (empty) empty.remove(); activeMode = ''; aimAtChart = false; restoringScroll = false;
             if (frame) window.cancelAnimationFrame(frame); frame = 0;
             content.scrollTop = previousScroll;
         } else {aimAtChart = true; restoringScroll = true; userScroll = 0;}
@@ -65,10 +73,20 @@ export function attachChartOnlyView(library, {getChart, describe, modeChanged, r
     }
     function sync() {
         if (closed) return;
-        const chart = getChart();
-        if (compact && !chart) {setMode(false); return;}
+        const chart = getChart(), comparison = content.querySelector('.tools-comparison-mode');
+        if (compact && !comparison) {setMode(false); return;}
         toggle.disabled = !compact && !chart;
-        if (!compact) {toggle.title = chart ? 'Keep only the current comparison chart visible' : 'Open a comparison to use chart-only view'; return;}
+        if (!compact) {toggle.title = chart ? 'Show the comparison chart with session controls above it' : 'Open a comparison to use chart-only view'; return;}
+        if (!chart) {
+            if (!empty) {
+                empty = document.createElement('p'); empty.id = 'tools-compact-empty'; empty.className = 'tools-muted';
+            }
+            const hasPicker = !!content.querySelector('#tools-recording-picker, #tools-live-chooser');
+            const text = hasPicker ? 'Choose sessions above to show a comparison chart.' :
+                'Choose another range or comparison, or expand Library to select or import sessions.';
+            if (empty.textContent !== text) empty.textContent = text;
+            if (empty.parentElement !== content) content.appendChild(empty);
+        } else if (empty) empty.remove();
         const mode = content.querySelector('.tools-comparison-mode [aria-pressed=true]')?.id || '';
         if (activeMode && mode !== activeMode) aimAtChart = true;
         activeMode = mode;
@@ -107,7 +125,7 @@ export function attachChartOnlyView(library, {getChart, describe, modeChanged, r
     content.addEventListener('click', chooseMode, true);
     library.dataset.chartOnly = 'false'; sync();
     return {sync, dispose() {
-        closed = true; observer.disconnect(); toggle.onclick = null; clearPath();
+        closed = true; observer.disconnect(); toggle.onclick = null; clearPath(); if (empty) empty.remove();
         if (frame) window.cancelAnimationFrame(frame);
         if (resize) resize.disconnect();
         window.removeEventListener('resize', resized); content.removeEventListener('scroll', rememberScroll);

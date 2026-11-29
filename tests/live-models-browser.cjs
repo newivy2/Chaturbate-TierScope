@@ -103,7 +103,7 @@ const source = instrument(prepareSource(fs.readFileSync(path.join(__dirname, '..
         assert(await check('alpha_model').isChecked());assert(await check('beta_model').isChecked());
         try {await viewer.waitForSelector('#tools-analysis-chart');}
         catch(error) {throw Error(error.message+'\nLive view:\n'+await viewer.locator('#tools-live-models').innerText()+'\nSources: '+JSON.stringify(await sources()));}
-        await viewer.selectOption('#tools-live-window','Infinity');
+        assert.equal(await viewer.locator('#tools-live-window').inputValue(),'Infinity','a new Live comparison starts at Full range');
         assert(!(await viewer.locator('#tools-live-chooser').evaluate(element=>element.open)),'model choices start folded so the chart has priority');
         assert.match(await rowStatus('alpha_model'),/tracking/i);
         assert.equal(await viewer.locator('#tools-chart-inspection tbody tr').count(),2);

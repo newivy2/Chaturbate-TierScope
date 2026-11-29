@@ -87,6 +87,9 @@ const file=(name,data)=>({name,mimeType:'application/json',buffer:Buffer.from(JS
   await page.evaluate(()=>GM_deleteValue('tierscope:library:v1:no_duration'));
   await nav('library').click();await nav('summary').click();await page.selectOption('#tools-source-a',first.id);
   await nav('compare').click();await page.selectOption('#tools-source-a',first.id);await page.selectOption('#tools-source-b',other.id);
+  assert(!(await page.locator('#tools-shared-length').isChecked()),'Saved comparisons start with the complete session spans');
+  assert.equal(await rowValue('Peak in range',0),'85');
+  await page.check('#tools-shared-length');
   assert.equal(await rowValue('Time-weighted average',0),'23');assert.equal(await rowValue('Time-weighted average',1),'14');
   assert.equal(await rowValue('Peak in range',0),'35');assert.equal(await rowValue('Full-session high',0),'85');
   await page.locator('#tools-threshold').fill('25');await page.click('#tools-apply-threshold');assert.equal(await rowValue('Time at or above 25',0),'00:04:00');

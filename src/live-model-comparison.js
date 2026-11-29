@@ -13,7 +13,7 @@ const statusNames = {tracking: 'Tracking', paused: 'Paused', stopped: 'Stopped',
 
 export function createLiveComparisonState() {
     return {selected: new Set(), choices: new Map(), known: new Map(), snapshots: new Map(), colors: new Map(),
-        excludedRooms: new Set(), frozen: false, frozenAt: 0, windowMs: 3600000, pickerOpen: false, query: '', rowLimit: MODEL_PAGE_SIZE,
+        excludedRooms: new Set(), frozen: false, frozenAt: 0, windowMs: Infinity, pickerOpen: false, query: '', rowLimit: MODEL_PAGE_SIZE,
         reportPage: 0, chartState: null, chartIds: [], hiddenSources: new Set()};
 }
 

@@ -54,6 +54,9 @@ window.recentFixture = {renderRecentComparison, createRecentComparisonState, ren
         });
         const report = room => page.locator('#tools-recent-samples [data-recent-room="' + room + '"]');
         const count = room => report(room).locator('td').nth(2).textContent();
+        assert.equal(await page.locator('#tools-recent-range').inputValue(), 'Infinity', 'Saved timeline starts at Full range');
+        assert.match(await page.locator('#tools-recent-status').textContent(), /64 sessions · 64 models/);
+        await page.selectOption('#tools-recent-range', '86400000');
         assert.match(await page.locator('#tools-recent-status').textContent(), /62 sessions · 62 models/);
         assert.equal(await page.locator('#tools-recent-samples tbody tr').count(), 25);
         assert.equal(await page.evaluate(() => recentState.entries.length), 64, 'all saved snapshots are retained for Full range without a cap');
@@ -148,6 +151,7 @@ window.recentFixture = {renderRecentComparison, createRecentComparisonState, ren
             });
             recentState = recentFixture.createRecentComparisonState(); recentView = renderRecentFixture(recentState);
         });
+        await page.selectOption('#tools-recent-range', '86400000');
         async function line(id) {
             const index = await page.evaluate(id => recentState.chartIds.indexOf(id), id); assert(index >= 0, 'record remains eligible: ' + id);
             if (await page.locator('#tools-chart-line-search').isVisible()) {
@@ -241,6 +245,7 @@ window.recentFixture = {renderRecentComparison, createRecentComparisonState, ren
             ];
             recentState = recentFixture.createRecentComparisonState(); recentView = renderRecentFixture(recentState);
         });
+        await page.selectOption('#tools-recent-range', '86400000');
         await (await line('hidden_one')).uncheck(); await (await line('hidden_two')).uncheck();
         await page.evaluate(() => tickRecent(40000));
         assert.equal(await (await line('hidden_one')).isChecked(), false); assert.equal(await (await line('hidden_two')).isChecked(), false);
@@ -264,7 +269,7 @@ window.recentFixture = {renderRecentComparison, createRecentComparisonState, ren
             ].map(tokenRecentEntry);
             recentState = recentFixture.createRecentComparisonState(); recentView = renderRecentFixture(recentState);
         });
-        assert.equal(await page.locator('#tools-recent-range').inputValue(), '86400000', 'saved-session comparison starts at 24 hours');
+        assert.equal(await page.locator('#tools-recent-range').inputValue(), 'Infinity', 'new Saved timeline views default to Full range');
         assert.deepEqual(await page.locator('#tools-recent-range option').evaluateAll(options => options.map(option => option.value)),
             ['900000', '3600000', '14400000', '43200000', '86400000', 'Infinity']);
         assert.deepEqual(await page.locator('#tools-recent-range option').allTextContents(),
@@ -385,6 +390,7 @@ window.recentFixture = {renderRecentComparison, createRecentComparisonState, ren
             ];
             recentState = recentFixture.createRecentComparisonState(); recentView = renderRecentFixture(recentState);
         });
+        await page.selectOption('#tools-recent-range', '86400000');
         const fullBeforeEmpty = await page.locator('#tools-chart-range').textContent();
         await (await line('empty_old_one')).uncheck(); await page.click('#tools-chart-zoom-in');
         await page.locator('#tools-analysis-chart').focus(); await page.keyboard.press('End');

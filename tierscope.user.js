@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         TierScope - Chaturbate Viewers Visualizer
 // @namespace    http://tampermonkey.net/
-// @version      3.33.0-beta.1
+// @version      3.33.0-beta.2
 // @description  TierScope - Viewer visualizer with trend tracking, reports, and GIF export
 // @author       newivy
 // @match        https://chaturbate.com/*
@@ -7941,7 +7941,7 @@ underlying system, so should run in the browser, Node, or Plask.
     metric: "room",
     threshold: 100,
     summaryThresholds: Object.freeze([25, 50, 100]),
-    sharedLength: true
+    sharedLength: false
   });
   function validateAnalysisPreferences(input) {
     if (!input || typeof input !== "object" || Array.isArray(input)) throw new Error("Invalid analysis preferences.");
@@ -8384,22 +8384,22 @@ underlying system, so should run in the browser, Node, or Plask.
     const content = library.querySelector("#tools-content"), toggle = library.querySelector("#tools-chart-only");
     const subtitle = library.querySelector("#tools-compact-subtitle"), status = library.querySelector("#tools-compact-status");
     let compact = false, markedChart = null, path = [], controls = [], controlPath = [], previousScroll = 0, closed = false;
-    let frame = 0, aimAtChart = false, restoringScroll = false, userScroll = 0, activeMode = "";
+    let frame = 0, aimAtChart = false, restoringScroll = false, userScroll = 0, activeMode = "", empty = null;
     function scheduleLayout() {
       if (!closed && compact && !frame) frame = window.requestAnimationFrame(layout);
     }
     function layout() {
       frame = 0;
-      if (closed || !compact || !(markedChart == null ? void 0 : markedChart.isConnected)) return;
+      if (closed || !compact) return;
       const style = window.getComputedStyle(content), top = parseFloat(style.paddingTop) || 0, bottom = parseFloat(style.paddingBottom) || 0;
       const height = Math.max(200, Math.floor(content.clientHeight - top - bottom));
       const value = height + "px";
       if (library.style.getPropertyValue("--compact-chart-height") !== value) library.style.setProperty("--compact-chart-height", value);
-      if (aimAtChart) {
+      if (aimAtChart && (markedChart == null ? void 0 : markedChart.isConnected)) {
         const scale = Number(library.dataset.renderScale) || 1;
         content.scrollTop += (markedChart.getBoundingClientRect().top - content.getBoundingClientRect().top) / scale - top;
-        if (content.contains(document.activeElement)) markedChart.focus({ preventScroll: true });
-      } else content.scrollTop = userScroll;
+        if (document.activeElement === toggle || content.contains(document.activeElement)) markedChart.focus({ preventScroll: true });
+      } else content.scrollTop = aimAtChart ? 0 : userScroll;
       userScroll = content.scrollTop;
       aimAtChart = false;
       restoringScroll = false;
@@ -8437,13 +8437,21 @@ underlying system, so should run in the browser, Node, or Plask.
       controlPath = [];
     }
     function chartControls(chart) {
-      const nodes = [...content.querySelectorAll(".tools-comparison-mode, .tools-metric-strip, #tools-comparison-range")];
+      const nodes = [...content.querySelectorAll(".tools-comparison-mode, .tools-metric-strip, #tools-comparison-range, #tools-recording-picker, #tools-live-chooser")];
       for (const id of ["tools-live-window", "tools-recent-range", "tools-compare-axis"]) {
         const select = content.querySelector("#" + id);
         if (select) nodes.push(select.closest("label") || select);
       }
-      const zoom = chart.parentElement.querySelector(":scope > .tools-actions");
-      if (zoom) nodes.push(zoom);
+      if (chart) {
+        const host = chart.parentElement;
+        const zoom = host.querySelector(":scope > .tools-actions");
+        if (zoom) nodes.push(zoom);
+        for (const selector of ["#tools-chart-lines", ".tools-chart-legend"]) {
+          const control = host.querySelector(selector);
+          if (control) nodes.push(control);
+        }
+      }
+      if (empty == null ? void 0 : empty.isConnected) nodes.push(empty);
       return nodes;
     }
     function setMode(enabled) {
@@ -8452,11 +8460,12 @@ underlying system, so should run in the browser, Node, or Plask.
       compact = enabled;
       library.dataset.chartOnly = String(compact);
       toggle.textContent = compact ? "Expand" : "Chart only";
-      toggle.title = compact ? "Restore the full Library" : "Keep only the current comparison chart visible";
+      toggle.title = compact ? "Restore the full Library" : "Show the comparison chart with session controls above it";
       toggle.setAttribute("aria-pressed", String(compact));
       toggle.setAttribute("aria-label", compact ? "Expand Library" : "Show comparison chart only");
       if (!compact) {
         clearPath();
+        if (empty) empty.remove();
         activeMode = "";
         aimAtChart = false;
         restoringScroll = false;
@@ -8475,16 +8484,27 @@ underlying system, so should run in the browser, Node, or Plask.
     function sync() {
       var _a;
       if (closed) return;
-      const chart = getChart();
-      if (compact && !chart) {
+      const chart = getChart(), comparison2 = content.querySelector(".tools-comparison-mode");
+      if (compact && !comparison2) {
         setMode(false);
         return;
       }
       toggle.disabled = !compact && !chart;
       if (!compact) {
-        toggle.title = chart ? "Keep only the current comparison chart visible" : "Open a comparison to use chart-only view";
+        toggle.title = chart ? "Show the comparison chart with session controls above it" : "Open a comparison to use chart-only view";
         return;
       }
+      if (!chart) {
+        if (!empty) {
+          empty = document.createElement("p");
+          empty.id = "tools-compact-empty";
+          empty.className = "tools-muted";
+        }
+        const hasPicker = !!content.querySelector("#tools-recording-picker, #tools-live-chooser");
+        const text2 = hasPicker ? "Choose sessions above to show a comparison chart." : "Choose another range or comparison, or expand Library to select or import sessions.";
+        if (empty.textContent !== text2) empty.textContent = text2;
+        if (empty.parentElement !== content) content.appendChild(empty);
+      } else if (empty) empty.remove();
       const mode = ((_a = content.querySelector(".tools-comparison-mode [aria-pressed=true]")) == null ? void 0 : _a.id) || "";
       if (activeMode && mode !== activeMode) aimAtChart = true;
       activeMode = mode;
@@ -8531,6 +8551,7 @@ underlying system, so should run in the browser, Node, or Plask.
       observer.disconnect();
       toggle.onclick = null;
       clearPath();
+      if (empty) empty.remove();
       if (frame) window.cancelAnimationFrame(frame);
       if (resize) resize.disconnect();
       window.removeEventListener("resize", resized);
@@ -8670,7 +8691,9 @@ underlying system, so should run in the browser, Node, or Plask.
 #tierscope-session-tools[data-chart-only=true] #tools-content [data-compact-path]:not(canvas){display:flex;flex-direction:column;flex:1 0 auto;width:100%;min-width:0;min-height:0;margin:0;padding:0}
 #tierscope-session-tools[data-chart-only=true] #tools-content [data-compact-control-path]:not([data-compact-path]){flex:0 0 auto;min-width:0;margin:0}
 #tierscope-session-tools[data-chart-only=true] #tools-content [data-compact-control]{flex:0 0 auto;max-width:100%;min-width:0;margin:3px 0}
-#tierscope-session-tools[data-chart-only=true] #tools-content canvas[data-compact-path]{flex:0 0 var(--compact-chart-height,200px);width:100%;height:var(--compact-chart-height,200px);min-height:200px;margin:0;padding:0}
+#tierscope-session-tools[data-chart-only=true] #tools-content canvas[data-compact-path]{order:1;flex:0 0 var(--compact-chart-height,200px);width:100%;height:var(--compact-chart-height,200px);min-height:200px;margin:0;padding:0}
+#tierscope-session-tools[data-chart-only=true] #tools-content :is(#tools-recording-picker,#tools-live-chooser){width:100%}
+#tierscope-session-tools[data-chart-only=true] #tools-compact-empty{padding:12px 4px}
 #tierscope-session-tools[data-chart-only=true] #tools-content #tools-chart-view>.tools-chart-inspection-scroll{display:block!important;position:absolute;width:1px;height:1px;clip-path:inset(50%);overflow:hidden}
 #tierscope-session-tools #tools-resize-handle{position:absolute;left:0;top:0;width:16px;height:16px;padding:0;border:0;border-radius:6px 0 0;background:linear-gradient(135deg,#ff69b4 50%,transparent 50%);cursor:nw-resize;touch-action:none;z-index:2}
 #tierscope-session-tools .tools-appearance{flex-shrink:0;border-top:1px solid var(--panel-divider);padding:7px 12px}
@@ -9402,7 +9425,7 @@ underlying system, so should run in the browser, Node, or Plask.
       excludedRooms: /* @__PURE__ */ new Set(),
       frozen: false,
       frozenAt: 0,
-      windowMs: 36e5,
+      windowMs: Infinity,
       pickerOpen: false,
       query: "",
       rowLimit: MODEL_PAGE_SIZE,
@@ -9964,8 +9987,8 @@ underlying system, so should run in the browser, Node, or Plask.
       chartSources: [],
       hiddenSources: /* @__PURE__ */ new Set(),
       hiddenSourceEntries: /* @__PURE__ */ new Map(),
-      windowMs: RECENT_COMPARISON_MS,
-      chartWindowMs: RECENT_COMPARISON_MS,
+      windowMs: Infinity,
+      chartWindowMs: Infinity,
       liveSources: [],
       liveRevision: 0,
       liveSignature: "",
@@ -9993,7 +10016,7 @@ underlying system, so should run in the browser, Node, or Plask.
   function renderRecentComparison(parent, { readEntries, getMetric, metricControl, currentRoom = "", readSources = readLiveModelSources, state = createRecentComparisonState() }) {
     const root = toolNode(parent, "section");
     root.id = "tools-recent-comparison";
-    toolNode(root, "h3", "Saved comparison · all models");
+    toolNode(root, "h3", "Saved timeline · all models");
     toolNode(root, "p", "All saved models with samples in the selected range. Library filters do not apply.", "tools-muted");
     const controls = toolNode(root, "div", void 0, "tools-actions");
     const freeze = toolButton(controls, "", () => {
@@ -10693,7 +10716,7 @@ underlying system, so should run in the browser, Node, or Plask.
     compare.className = "tools-primary";
     button(buttons, "Summary", () => actions.summary(select.value), "tools-history-summary");
     button(buttons, "Replay", () => actions.replay(select.value), "tools-history-replay");
-    if (actions.recent) button(buttons, "Last 24h · all models", actions.recent, "tools-history-last24h");
+    if (actions.recent) button(buttons, "Saved timeline · all models", actions.recent, "tools-history-last24h");
     const comparisonHint = node(parent, "p", "", "tools-muted");
     comparisonHint.id = "tools-history-compare-hint";
     compare.setAttribute("aria-describedby", comparisonHint.id);
@@ -11788,7 +11811,7 @@ underlying system, so should run in the browser, Node, or Plask.
       if (!replay) {
         const comparisons = node(card, "div", void 0, "tools-actions");
         button(comparisons, "Compare all live sessions", openLiveComparison, "tools-compare-live").title = "Compare models being tracked in your open TierScope tabs and this Library.";
-        button(comparisons, "Compare last 24h sessions", openRecentComparison, "tools-compare-last24h").title = "Compare all models with saved samples in the last 24 hours.";
+        button(comparisons, "Compare saved timeline", openRecentComparison, "tools-compare-last24h").title = "Compare all models across the full range of saved samples.";
         backgroundComparisonControls(card, true);
       }
       if (replay) {
@@ -12012,7 +12035,7 @@ underlying system, so should run in the browser, Node, or Plask.
     }
     function openRecentComparison() {
       var _a;
-      recentState.windowMs = RECENT_COMPARISON_MS;
+      recentState.windowMs = Infinity;
       compareMode = "recent";
       render("compare");
       (_a = dialog.querySelector("#tools-recent-comparison")) == null ? void 0 : _a.scrollIntoView({ block: "nearest" });
@@ -12141,7 +12164,7 @@ underlying system, so should run in the browser, Node, or Plask.
       }
       const actions = node(content, "div", void 0, "tools-actions tools-library-management");
       actions.id = "tools-library-management";
-      button(actions, "Compare last 24h · all models", openRecentComparison, "tools-last24h");
+      button(actions, "Compare saved timeline · all models", openRecentComparison, "tools-last24h");
       button(actions, "Open saved file…", () => chooseFile(runtime.SESSION_FILE_MAX_BYTES, (value) => {
         openSessionReplay(validateSessionFile(value));
         observedSignature = "";
@@ -12621,7 +12644,7 @@ underlying system, so should run in the browser, Node, or Plask.
         const mode = node(content, "div", void 0, "tools-actions tools-comparison-mode");
         mode.setAttribute("role", "group");
         mode.setAttribute("aria-label", "Comparison source");
-        for (const [value, title] of [["saved", "Saved sessions"], ["live", "Live models"], ["recent", "Last 24h"]]) {
+        for (const [value, title] of [["saved", "Saved sessions"], ["live", "Live models"], ["recent", "Saved timeline"]]) {
           const control = button(mode, title, () => {
             if (value === "saved") openSavedComparison();
             else {
@@ -12954,7 +12977,7 @@ underlying system, so should run in the browser, Node, or Plask.
           sourceWarning = [...counts.keys()].some((name) => !["paused", "waiting"].includes(name));
         }
         return {
-          label: { saved: "Saved sessions", live: "Live models", recent: "Last 24h" }[compareMode] + " · " + ANALYSIS_METRICS[metric],
+          label: { saved: "Saved sessions", live: "Live models", recent: "Saved timeline" }[compareMode] + " · " + ANALYSIS_METRICS[metric],
           status,
           warning: sourceWarning || (compareMode === "recent" ? !!(recentState.notice || recentState.liveNotice) : /unavailable|stale|pending|failed/i.test(status))
         };
@@ -14598,7 +14621,7 @@ underlying system, so should run in the browser, Node, or Plask.
 
   // src/bootstrap.js
   function initializeRuntime() {
-    runtime.TIERSCOPE_VERSION = "3.33.0-beta.1";
+    runtime.TIERSCOPE_VERSION = "3.33.0-beta.2";
     runtime.API_TIMEOUT_MS = 1e4;
     runtime.DEFAULT_API_INTERVAL_SECONDS = 60;
     runtime.DOM_FALLBACK_INTERVAL_SECONDS = 60;
