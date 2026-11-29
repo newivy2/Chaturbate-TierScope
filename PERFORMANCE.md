@@ -201,6 +201,8 @@ Reproduce with `TIERSCOPE_BENCH_CAPACITY=1 TIERSCOPE_BENCH_ROUNDS=3 npm run test
 
 ## Live scan responsiveness — 3.33.0-beta.3
 
+The stable 3.33.0 script uses the same code measured here.
+
 The successful API scan fixture starts with 10,000 retained samples, an expanded panel, and 5,000 registered viewers plus the owner per response. The Library is closed and automatic keeping is off. Each row compares 15 scans per build, across three fresh Chromium pages with one warm-up scan per page. Build order alternates between rounds. The extra records are eight existing same-room tab records of 10,000 samples each. They exercise saved-session inspection without adding any API requests.
 
 | Scan fixture | Median scan, beta.2 → beta.3 | Median main-thread long task | Longest observed task |

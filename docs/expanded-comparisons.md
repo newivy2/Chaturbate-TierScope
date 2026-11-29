@@ -1,18 +1,18 @@
-# Expanded comparisons — 3.30.0
+# Expanded comparisons
 
-This release added an all-model saved comparison and removed the separate session/model count limits from saved and live comparisons. On this beta, the former **Last 24h** view is called **Saved timeline** and opens at **Full range**. It still installs as one userscript.
+Saved and live comparisons have no separate session or model count limits. **Saved timeline**, previously called **Last 24h**, opens at **Full range**.
 
 ## Open comparisons
 
-Install the [official 3.30.0 userscript](https://raw.githubusercontent.com/newivy2/TierScope/main/tierscope.user.js), then refresh your room tabs. Keep only one enabled TierScope copy.
+Install the [official userscript](https://raw.githubusercontent.com/newivy2/Chaturbate-TierScope/main/tierscope.user.js), then refresh your room tabs. Keep only one enabled TierScope copy.
 
-On this beta, open **Library → Compare** and choose **Saved sessions**, **Live models**, or **Saved timeline**. The **Current Live Session** card provides **Compare all live sessions** and **Compare saved timeline** shortcuts beside the existing comparison actions. The Sessions tab and model-history actions also provide **Saved timeline · all models** shortcuts. Live models and Saved timeline start at **Full range** in each new Library opening.
+Open **Library → Compare** and choose **Saved sessions**, **Live models**, or **Saved timeline**. The **Current Live Session** card provides **Compare all live sessions** and **Compare saved timeline** shortcuts beside the existing comparison actions. The Sessions tab and model-history actions also provide **Saved timeline · all models** shortcuts. Live models and Saved timeline start at **Full range** in each new Library opening.
 
 ## Saved timeline — all saved models
 
 This view always reads the complete saved Library. Model, search, favorite and date filters from other views do not restrict it.
 
-- The beta starts at **Full range**, including all saved recordings with accepted samples through now and fitting visible sample endpoints, including history older than a day. **Range** also offers **15 minutes**, **1 hour**, **4 hours**, **12 hours** and **24 hours**. Each finite preset includes sessions with actual samples in that range and displays that portion of their histories, including both endpoints.
+- **Full range** includes all saved recordings with accepted samples through now and fits visible sample endpoints, including history older than a day. **Range** also offers **15 minutes**, **1 hour**, **4 hours**, **12 hours** and **24 hours**. Each finite preset includes sessions with actual samples in that range and displays that portion of their histories, including both endpoints.
 - A session is included when it has at least one recorded sample inside that window. A session that started earlier is included if it contains recent samples.
 - Empty sessions, future samples and old sessions without a sample inside the window are excluded. A gap crossing the window by itself does not qualify a session.
 - All qualifying sessions appear, including separate sessions from the same model. Their audiences and histories are never added together.
@@ -34,7 +34,7 @@ Saved comparisons no longer impose a thirty-session or twelve-model comparison l
 
 Fresh analysis preferences leave **Match shared length** off, so elapsed comparisons show each session’s full span. Existing explicitly saved choices are preserved. Enable it to limit elapsed comparisons to the shortest selected session.
 
-In 3.32.0, the newest **30 sessions by start time** keep their colors, with historical lines fading progressively from the newest to the oldest. Historical lines ranked **31** and older contribute to a faint gray background; that background is composited once so many overlapping old lines do not build into a dark mass. All historical lines are dashed, including the newest saved recording. Ongoing tracked sessions stay colored, solid and opaque regardless of age, including paused sessions and temporary retry or offline waits. Each session remains separately inspectable and can be hidden. Reordering or hiding lines does not promote older sessions or reassign their styles.
+The newest **30 sessions by start time** keep their colors. In a saved-only comparison, the newest line is opaque. The other colored saved lines fade from 75% to 25% opacity. Historical lines ranked **31** and older form a single gray layer at 12% opacity. All historical lines are dashed. Ongoing tracked sessions stay colored, solid and opaque regardless of age, including paused sessions and temporary retry or offline waits. Each session remains separately inspectable and can be hidden. Reordering or hiding lines preserves their styles.
 
 With more than thirty selected sessions, the selected-session list and statistics use pages of 25. The chart still draws every selected line. Statistics paging does not change the comparison range, threshold calculations or chart selection. The original **Elapsed time** and **24h time of day** alignment options remain available for Saved sessions; the latter is separate from the dated **Saved timeline** view.
 

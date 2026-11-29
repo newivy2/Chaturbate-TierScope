@@ -1,10 +1,10 @@
-# Live models comparison — 3.30.0
+# Live models comparison
 
 Compare the audience charts from rooms being tracked in different TierScope tabs. The comparison uses their existing samples and makes no additional Chaturbate API requests. It works within the same browser profile and TierScope userscript installation.
 
 ## Start comparing live models
 
-1. Install the complete [official userscript](https://raw.githubusercontent.com/newivy2/TierScope/main/tierscope.user.js) in place of your existing TierScope script. The installed version and panel footer should both say **3.30.0**. Tampermonkey may ask to accept the new storage-change notification permissions.
+1. Install the complete [official userscript](https://raw.githubusercontent.com/newivy2/Chaturbate-TierScope/main/tierscope.user.js) in place of your existing TierScope script. Tampermonkey may ask to accept the storage-change notification permissions.
 2. Refresh every room tab that should participate. Older versions do not publish live sources. Keep only one enabled TierScope copy.
 3. Open **Library → Compare → Live models** in any TierScope tab, including a directory page. Rooms appear after their tabs initialize. Sources without an accepted sample show **Waiting for first sample**.
 
@@ -12,7 +12,7 @@ Live viewing does not require favorites or automatic keeping. Sessions enter the
 
 ## Select models
 
-There is no separate model-count limit. Available comparisons depend on browser resources. In the 3.33.0 beta, newly discovered models join the comparison after their first accepted sample. Expand **Models being tracked** to review statuses or uncheck a model. **Clear** deselects the models already listed, including those waiting for a sample. New models can still join. Unchecked models and hidden chart lines stay as chosen while Library is open. The chooser starts folded to give the chart priority. The metric strip switches between Room audience, Registered viewers, Viewers with tokens and the existing tiers.
+There is no separate model-count limit. Available comparisons depend on browser resources. Newly discovered models join the comparison after their first accepted sample. Expand **Models being tracked** to review statuses or uncheck a model. **Clear** deselects the models already listed, including those waiting for a sample. New models can still join. Unchecked models and hidden chart lines stay as chosen while Library is open. The chooser starts folded to give the chart priority. The metric strip switches between Room audience, Registered viewers, Viewers with tokens and the existing tiers.
 
 When one model is open in several tabs, TierScope uses the available session with the **most samples**, without adding or merging their histories. An equal sample count keeps the current source. If the selected tab closes or becomes stale, an available sibling can supply the line. This room’s selected model stays pink; other source colors remain stable as models are added or removed.
 
@@ -21,7 +21,7 @@ A deliberate Reset or new session in the same tab has a separate identity. Its p
 ## Read the chart
 
 - All models share an axis of actual dates and clock times, including midnight crossings. The comparison does not fold different days onto a 24-hour chart.
-- Choose **15 minutes**, **1 hour**, **4 hours**, **12 hours**, **24 hours**, or **Full range**. On this beta, a new Library opening starts at **Full range**, which fits visible, selected sample endpoints. A deliberately selected range stays selected across metric changes and view navigation during that opening; presets preserve model selections and hidden lines.
+- Choose **15 minutes**, **1 hour**, **4 hours**, **12 hours**, **24 hours**, or **Full range**. A new Library opening starts at **Full range**, which fits visible, selected sample endpoints. A deliberately selected range stays selected across metric changes and view navigation during that opening; presets preserve model selections and hidden lines.
 - In 3.32.0, ongoing tracking has solid, opaque lines, including paused sessions and temporary retry or offline waits. Retained stopped and stale sessions use dashed lines and fade by session start time. The newest 30 sessions retain their model colors; older inactive sessions form a faint gray background. Ongoing sessions stay colored and opaque regardless of age. Hide individual lines in the legend, inspect samples with the shared cursor, or zoom and pan using the existing chart controls.
 - Every line ends at its last accepted sample. Recording gaps stay gaps; a previous count is never extended to the current time to suggest a fresh scan.
 - The table reports each displayed snapshot's latest accepted count, timestamp and sample count. It does not total audiences across rooms.
