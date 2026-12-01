@@ -4,7 +4,7 @@ import { makeStorageId } from './record-validation.js';
 import { runtime } from './runtime.js';
 import { ANALYSIS_PREFERENCE_KEY, validateAnalysisPreferences } from './analysis-preference-data.js';
 import { validateSessionFile } from './session-file-format.js';
-import { LIBRARY_PREFIX, finalizeLibraryWrites, libraryTitle, libraryMetadata, planLibraryAdditions, readSessionLibrary, verifyLibraryCapacity } from './session-library.js';
+import { LIBRARY_PREFIX, finalizeLibraryWrites, libraryTitle, libraryMetadata, planLibraryAdditions, readSessionLibrary, verifyLibraryCapacity, verifyLibraryWrite, verifyLibraryWriteSources } from './session-library.js';
 import { planModelFavoriteWrites, readModelFavorites, validateFavoriteModels } from './library-models.js';
 import { LIBRARY_TRANSFER_MAX_BYTES, LIBRARY_TRANSFER_MAX_COUNT } from './library-capacity-data.js';
 
@@ -146,21 +146,32 @@ export function restoreTierScopeBackup(input, options = { highs: true, preferenc
         for (const write of writes) {
             const before = GM_getValue(write.key, undefined);
             if (Object.prototype.hasOwnProperty.call(write, 'expectedBefore') && before !== write.expectedBefore) throw new Error('Model favorites changed in another tab. Refresh and retry.');
+            // A replacement may depend on a snapshot written earlier in this batch.
+            if (write.replaces) verifyLibraryWriteSources(write);
             touched.push({ ...write, before });
             GM_setValue(write.key, write.value);
+        }
+        if (newLibrary.length) verifyLibraryCapacity();
+        for (const write of writes) {
+            if (write.replaces) {
+                verifyLibraryWriteSources(write);
+                verifyLibraryWrite(write);
+            } else if (GM_getValue(write.key, undefined) !== write.value) {
+                throw new Error('A backup write could not be verified. Try again.');
+            }
         }
         for (const { room, epoch } of epochs) {
             if (GM_getValue(runtime.ALL_TIME_EPOCH_PREFIX + room, 'initial') !== epoch) throw new Error('ATH was cleared in another tab during restore.');
         }
-        if (newLibrary.length) verifyLibraryCapacity();
     } catch (error) {
         let rollbackFailed = false;
         for (const write of touched.reverse()) {
             try {
                 // Undo only our own values; never replace another tab's newer write.
-                if (GM_getValue(write.key, null) !== write.value) continue;
+                if (GM_getValue(write.key, undefined) !== write.value) continue;
                 if (write.before === undefined) GM_deleteValue(write.key);
                 else GM_setValue(write.key, write.before);
+                if (GM_getValue(write.key, undefined) !== write.before) rollbackFailed = true;
             } catch (rollbackError) { rollbackFailed = true; }
         }
         backup.rooms.forEach(record => readAllTimeHighs(record.room));

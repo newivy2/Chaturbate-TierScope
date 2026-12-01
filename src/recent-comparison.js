@@ -40,7 +40,7 @@ function sameSource(left, right) {
 // included; neither Library filters nor a model/session count cap apply here.
 export function renderRecentComparison(parent, {readEntries, getMetric, metricControl, currentRoom = '', readSources = readLiveModelSources, state = createRecentComparisonState()}) {
     const root = node(parent, 'section'); root.id = 'tools-recent-comparison';
-    node(root, 'h3', 'Saved timeline · all models');
+    node(root, 'h3', 'Last 24h · all models');
     node(root, 'p', 'All saved models with samples in the selected range. Library filters do not apply.', 'tools-muted');
     const controls = node(root, 'div', undefined, 'tools-actions');
     const freeze = button(controls, '', () => {
@@ -51,6 +51,7 @@ export function renderRecentComparison(parent, {readEntries, getMetric, metricCo
     const refreshButton = button(controls, 'Refresh', () => refresh(true), 'tools-recent-refresh');
     const rangeLabel = node(controls, 'label', 'Range '), range = node(rangeLabel, 'select'); range.id = 'tools-recent-range';
     for (const {ms, label} of CHART_RANGES) {
+        if (ms > RECENT_COMPARISON_MS) continue;
         const option = node(range, 'option', label); option.value = String(ms);
     }
     range.value = String(state.windowMs);
@@ -70,7 +71,7 @@ export function renderRecentComparison(parent, {readEntries, getMetric, metricCo
     const next = button(pagination, 'Next', () => {state.page++; paintReports();}, 'tools-recent-next');
     node(root, 'p', 'Pink marks this room’s ongoing session. Paused sessions and temporary connection or retry waits still count as ongoing tracking.', 'tools-muted');
     let disposed = false, refreshing = false, view = null, observer = null, plotSignature = '', paintSignature = '', selectionSignature = '', selection = null;
-    let projection = null, projectionSignature = '';
+    let projection = null, projectionSignature = '', drawnData = null, drawnStyle = '';
 
     function rememberChart() {
         if (!view) return;
@@ -115,6 +116,7 @@ export function renderRecentComparison(parent, {readEntries, getMetric, metricCo
         if (view) {rememberChart(); view.dispose(); view = null;}
         if (observer) {observer.disconnect(); observer = null;}
         chartHost.replaceChildren();
+        drawnData = null; drawnStyle = '';
     }
     function paintReports() {
         if (disposed || !selection) return;
@@ -148,9 +150,9 @@ export function renderRecentComparison(parent, {readEntries, getMetric, metricCo
             clearChart();
             // An explicit preset opens its full range, even when it is empty.
             // Ordinary updates retain the user's absolute zoom and cursor.
-            const axisMs = Number.isFinite(state.windowMs) ? Math.max(1000, Math.min(at, state.windowMs)) : 1000;
+            const axisMs = Math.max(1000, Math.min(at, state.windowMs));
             if (state.chartState) state.chartState = {...state.chartState, start: 0, end: axisMs, axisMs,
-                originAt: Number.isFinite(state.windowMs) ? Math.max(0, at - state.windowMs) : at,
+                originAt: Math.max(0, at - state.windowMs),
                 cursor: 0, pinned: false, followingFull: true};
             state.chartWindowMs = state.windowMs;
         }
@@ -171,7 +173,6 @@ export function renderRecentComparison(parent, {readEntries, getMetric, metricCo
             }
             const data = projection;
             const config = {originAt: data.originAt, sourceIds: ids, rankTimes: selection.metadata.map(item => item.startAt), allowAllHidden: true,
-                fitVisibleRange: state.windowMs === Infinity,
                 seriesStyles: buildRecentComparisonStyles(selection.entries, state.liveSources, currentRoom)};
             state.liveSignature = JSON.stringify(config.seriesStyles);
             if (!same) {
@@ -179,12 +180,16 @@ export function renderRecentComparison(parent, {readEntries, getMetric, metricCo
             }
             if (resetRange && state.chartState) state.chartState = {...state.chartState,
                 start: 0, end: data.axisMs, axisMs: data.axisMs, originAt: data.originAt, cursor: 0, pinned: false, followingFull: true};
-            if (view) view.update(data.series, data.axisMs, ANALYSIS_METRICS[metric], 'timeline', config);
-            else {
+            const style = JSON.stringify([metric, config.rankTimes, config.seriesStyles]);
+            const sameData = drawnData && drawnData.originAt === data.originAt && drawnData.axisMs === data.axisMs &&
+                drawnData.series.length === data.series.length && data.series.every((source, index) => source === drawnData.series[index]);
+            if (view && (force || resetRange || !sameData || drawnStyle !== style)) view.update(data.series, data.axisMs, ANALYSIS_METRICS[metric], 'timeline', config);
+            else if (!view) {
                 const labels = selection.metadata.map(item => item.room + ' · ' + new Date(item.startAt).toLocaleString());
                 view = renderAnalysisChart(chartHost, data.series, labels, data.axisMs, ANALYSIS_METRICS[metric], state.chartState, 'timeline', config);
                 if (window.ResizeObserver) {observer = new window.ResizeObserver(view.draw); observer.observe(view.canvas);}
             }
+            drawnData = data; drawnStyle = style;
             if (resetRange) view.resetRange();
             state.chartSources = selection.entries.map((entry, index) => ({id: ids[index], entry}));
         } else if (!ids.length) {clearChart(); projection = null; projectionSignature = '';}
@@ -196,8 +201,7 @@ export function renderRecentComparison(parent, {readEntries, getMetric, metricCo
         status.textContent = (state.frozen ? 'Frozen' : 'Following saved Library updates') + ' · ' + ids.length.toLocaleString() + ' sessions · ' +
             selection.roomCount.toLocaleString() + ' models · ' + selection.sampleCount.toLocaleString() + ' accepted samples in window.' +
             (state.notice ? ' ' + state.notice : '') + (state.liveNotice ? ' ' + state.liveNotice : '');
-        windowLabel.textContent = state.windowMs === Infinity ? 'Full range · saved recordings through ' + new Date(selection.now).toLocaleString() :
-            'Window: ' + new Date(selection.cutoffAt).toLocaleString() + ' — ' + new Date(selection.now).toLocaleString();
+        windowLabel.textContent = 'Window: ' + new Date(selection.cutoffAt).toLocaleString() + ' — ' + new Date(selection.now).toLocaleString();
         windowLabel.title = 'Both endpoints are included. A recording qualifies by actual samples, including sessions that started earlier. Future samples, empty recordings and gaps without a sample in this window are excluded. No additional API requests or automatic saves.';
         empty.hidden = !!ids.length;
         empty.textContent = state.loaded ? 'No saved Library session has an accepted sample in this date window.' : 'Saved Library sessions could not be read.';
@@ -229,8 +233,8 @@ export function renderRecentComparison(parent, {readEntries, getMetric, metricCo
         try {
             refreshTrackingSources(force);
             if (state.frozen) {paint(force); return;}
-            const at = Date.now(), due = state.attemptedAt === null || at - state.attemptedAt >= READ_INTERVAL_MS || force;
-            let windowChanged = !state.displayAt || at - state.displayAt >= WINDOW_INTERVAL_MS || force;
+            const at = Date.now(), due = state.attemptedAt === null || at < state.attemptedAt || at - state.attemptedAt >= READ_INTERVAL_MS || force;
+            let windowChanged = !state.displayAt || at < state.displayAt || at - state.displayAt >= WINDOW_INTERVAL_MS || force;
             if (due) {
                 state.attemptedAt = at;
                 try {
@@ -242,9 +246,9 @@ export function renderRecentComparison(parent, {readEntries, getMetric, metricCo
                     const changed = !state.loaded || inputSources.size !== state.inputSources.size ||
                         [...inputSources].some(([id, source]) => !sameSource(state.inputSources.get(id), source));
                     if (changed || windowChanged) {
-                        // Retain every eligible saved recording so a frozen view
-                        // can expand to Full range without reading storage.
-                        const result = selectRecentComparisonEntries(incoming, at, Infinity), snapshots = new Map();
+                        // Keep snapshots for the widest preset so a frozen
+                        // comparison can expand without rereading storage.
+                        const result = selectRecentComparisonEntries(incoming, at), snapshots = new Map();
                         state.entries = result.entries.map((entry, index) => {
                             const id = result.metadata[index].sourceId, previous = state.snapshots.get(id);
                             const source = inputSources.get(id) || sourceToken(entry);

@@ -253,7 +253,7 @@ export async function performScanThenReturn(returnToChat) {
         try { priorState = Object.assign({}, priorState, {allTimeHighs: readAllTimeHighs(context.room).highs}); }
         catch (error) { log('Could not read prior all-time highs: ' + error.message); }
         if (!isAcquisitionCurrent(context)) return;
-        try { saveSession(context.room); }
+        try { saveSession(context.room, false, true); }
         catch (error) { log('Could not save accepted sample: ' + error.message); }
         if (!isAcquisitionCurrent(context)) return;
         try { recordAcceptedAllTimeHighs(context.room); }

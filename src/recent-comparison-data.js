@@ -5,6 +5,41 @@ export const RECENT_COMPARISON_MS = 24 * 60 * 60 * 1000;
 /** @param {number} value */
 function timestamp(value) { return Number.isSafeInteger(value) && value >= 0 && value <= 8640000000000000; }
 
+/** @type {WeakMap<number[], {times:number[],indices:number[]|null,firstAt:number}>} */
+const sampleIndexes = new WeakMap();
+
+/** @param {number[]} times */
+function sampleIndex(times) {
+    const cached = Object.isFrozen(times) && sampleIndexes.get(times);
+    if (cached) return cached;
+    let ordered = true, previous = -1;
+    for (const time of times) {
+        if (!timestamp(time) || time < previous) {ordered = false; break;}
+        previous = time;
+    }
+    if (ordered) {
+        const result = {times, indices: null, firstAt: times[0] ?? 0};
+        if (Object.isFrozen(times)) sampleIndexes.set(times, result);
+        return result;
+    }
+    const samples = times.flatMap((time, index) => timestamp(time) ? [{time, index}] : []);
+    const firstAt = samples[0]?.time ?? 0;
+    samples.sort((a, b) => a.time - b.time || a.index - b.index);
+    const result = {times: samples.map(sample => sample.time), indices: samples.map(sample => sample.index), firstAt};
+    if (Object.isFrozen(times)) sampleIndexes.set(times, result);
+    return result;
+}
+
+/** @param {number[]} times @param {number} at @param {boolean} after */
+function sampleBoundary(times, at, after) {
+    let lo = 0, hi = times.length;
+    while (lo < hi) {
+        const mid = (lo + hi) >>> 1;
+        if (times[mid] < at || after && times[mid] === at) lo = mid + 1; else hi = mid;
+    }
+    return lo;
+}
+
 // Only the selected ongoing session of a model is live. An older recording of
 // that same model must not inherit the current tab's style. Discovery supplies
 // validated metadata and already converts expired leases/epochs to stale/reset;
@@ -41,14 +76,10 @@ export function selectRecentComparisonEntries(entries, now, windowMs = RECENT_CO
     for (const [index, entry] of entries.entries()) {
         const archive = entry?.archive, session = archive?.session, times = session?.history?.timestamps;
         if (!Array.isArray(times) || typeof archive.room !== 'string') continue;
-        let sampleCount = 0, latestAt = -1, latestIndex = -1;
-        times.forEach((time, sampleIndex) => {
-            if (!timestamp(time) || time < cutoffAt || time > now) return;
-            sampleCount++;
-            if (time >= latestAt) {latestAt = time; latestIndex = sampleIndex;}
-        });
+        const samples = sampleIndex(times), first = sampleBoundary(samples.times, cutoffAt, false), end = sampleBoundary(samples.times, now, true);
+        const sampleCount = end - first;
         if (!sampleCount) continue;
-        const firstAt = times.find(timestamp);
+        const latestAt = samples.times[end - 1], latestIndex = samples.indices?.[end - 1] ?? end - 1, firstAt = samples.firstAt;
         const startAt = timestamp(session.sessionStartedAt) ? session.sessionStartedAt : firstAt;
         selected.push({entry, sourceId: String(entry.id || entry.lineage || archive.room + ':' + firstAt + ':' + index),
             room: archive.room, startAt, latestAt, latestIndex, sampleCount});

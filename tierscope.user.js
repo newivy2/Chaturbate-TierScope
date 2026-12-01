@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         TierScope - Chaturbate Viewers Visualizer
 // @namespace    http://tampermonkey.net/
-// @version      3.33.1
+// @version      3.34.0
 // @description  TierScope - Viewer visualizer with trend tracking, reports, and GIF export
 // @author       newivy
 // @match        https://chaturbate.com/*
@@ -3344,9 +3344,68 @@ underlying system, so should run in the browser, Node, or Plask.
   }
   function createLibraryReader() {
     const cache = /* @__PURE__ */ new Map();
-    return { read: () => readSessionLibrary(cache), clear: () => cache.clear() };
+    return { read: (prepared) => readSessionLibrary(cache, prepared), prepare: (current) => prepareLibraryRecords(cache, current), clear: () => cache.clear() };
   }
-  function readSessionLibrary(cache = null) {
+  function readLibraryRecord(key, raw) {
+    let bytes;
+    try {
+      bytes = new TextEncoder().encode(typeof raw === "string" ? raw : JSON.stringify(raw)).byteLength;
+    } catch (_) {
+      return { raw, bytes: null, data: null };
+    }
+    try {
+      const id = key.slice(LIBRARY_PREFIX.length), record = JSON.parse(raw);
+      if (record.schemaVersion !== 1 || !Number.isSafeInteger(record.addedAt) || record.addedAt < 0) throw new Error("Invalid library record.");
+      libraryRecordKey(id);
+      const lineage = record.lineage === void 0 ? id : record.lineage;
+      libraryRecordKey(lineage);
+      return { raw, bytes, data: __spreadProps(__spreadValues({
+        title: libraryTitle(record.title)
+      }, libraryMetadata(record)), {
+        lineage,
+        addedAt: record.addedAt,
+        archive: validateSessionFile(record.archive)
+      }) };
+    } catch (_) {
+      return { raw, bytes, data: null };
+    }
+  }
+  var libraryTask = () => new Promise((resolve) => setTimeout(resolve, 0));
+  var libraryClock = () => {
+    var _a, _b;
+    return (_b = (_a = window.performance) == null ? void 0 : _a.now()) != null ? _b : Date.now();
+  };
+  async function prepareLibraryRecords(cache, current) {
+    var _a;
+    await libraryTask();
+    const prepared = /* @__PURE__ */ new Map();
+    if (!current()) return prepared;
+    const keys = GM_listValues().filter((key) => key.startsWith(LIBRARY_PREFIX));
+    const { maxSessions, maxMegabytes } = readLibraryLimits();
+    let remainingBytes = maxMegabytes * LIBRARY_MEGABYTE;
+    let until = libraryClock() + 8;
+    for (const key of keys) {
+      if (cache.has(key)) continue;
+      let raw;
+      try {
+        raw = GM_getValue(key, void 0);
+      } catch (_) {
+      }
+      if (typeof raw === "string") {
+        const record = readLibraryRecord(key, raw);
+        remainingBytes -= (_a = record.bytes) != null ? _a : 0;
+        if (remainingBytes < 0 || prepared.size >= maxSessions) break;
+        prepared.set(key, record);
+      }
+      if (libraryClock() >= until) {
+        await libraryTask();
+        if (!current()) return prepared;
+        until = libraryClock() + 8;
+      }
+    }
+    return prepared;
+  }
+  function readSessionLibrary(cache = null, prepared = null) {
     const entries = [], damaged = [], unavailable = [], sessions = /* @__PURE__ */ new Map();
     let bytes = 0, cachedBytes = 0, cachedCount = 0;
     let keys;
@@ -3379,27 +3438,20 @@ underlying system, so should run in the browser, Node, or Plask.
         if (cache) cache.delete(key);
         continue;
       }
-      let recordBytes;
-      try {
-        recordBytes = cached ? cached.bytes : new TextEncoder().encode(typeof raw === "string" ? raw : JSON.stringify(raw)).byteLength;
-        bytes += recordBytes;
-      } catch (error) {
-        if (cache) cache.delete(key);
+      const hint = prepared == null ? void 0 : prepared.get(key);
+      const { bytes: recordBytes, data } = cached || ((hint == null ? void 0 : hint.raw) === raw ? hint : readLibraryRecord(key, raw));
+      if (recordBytes === null) {
         damaged.push(key);
         unavailable.push(key);
         continue;
       }
+      bytes += recordBytes;
+      if (!data) {
+        damaged.push(key);
+        continue;
+      }
       try {
         const id = key.slice(LIBRARY_PREFIX.length);
-        let data = cached && cached.data;
-        if (!data) {
-          const record = JSON.parse(raw);
-          if (record.schemaVersion !== 1 || !Number.isSafeInteger(record.addedAt) || record.addedAt < 0) throw new Error("Invalid library record.");
-          libraryRecordKey(id);
-          const lineage = record.lineage === void 0 ? id : record.lineage;
-          libraryRecordKey(lineage);
-          data = __spreadProps(__spreadValues({ title: libraryTitle(record.title) }, libraryMetadata(record)), { lineage, addedAt: record.addedAt, archive: validateSessionFile(record.archive) });
-        }
         if (cache) {
           if (typeof raw === "string" && cachedCount < LIBRARY_CACHE_MAX_COUNT && cachedBytes + recordBytes <= LIBRARY_CACHE_MAX_BYTES) {
             if (!cached) {
@@ -3472,31 +3524,37 @@ underlying system, so should run in the browser, Node, or Plask.
       }
     }
   }
+  function verifyLibraryWriteSources(write) {
+    for (const old of write.replaces) {
+      if (GM_getValue(old.key, void 0) !== old.value) {
+        throw new Error("This session changed in another tab. Refresh and retry.");
+      }
+    }
+  }
+  function verifyLibraryWrite(write) {
+    if (GM_getValue(write.key, void 0) !== write.value) throw new Error("The Library save could not be verified. Try again.");
+  }
   function keepSessionInLibrary(archive, title = "", reader2 = null) {
     const library = reader2 ? reader2.read() : readSessionLibrary();
     const { writes, unchangedIds } = planLibraryChanges([{ archive, title }], library);
     if (!writes.length) return { added: false, updated: false, id: unchangedIds[0] };
-    function unchangedSource() {
-      for (const old of writes[0].replaces) if (GM_getValue(old.key, void 0) !== old.value) {
-        throw new Error("This session changed in another tab. Refresh or retry keeping it.");
-      }
-    }
+    const [write] = writes;
     try {
-      unchangedSource();
-      GM_setValue(writes[0].key, writes[0].value);
-      if (GM_getValue(writes[0].key, void 0) !== writes[0].value) throw new Error("The library save could not be verified. Try again.");
+      verifyLibraryWriteSources(write);
+      GM_setValue(write.key, write.value);
       verifyLibraryCapacity(reader2);
-      unchangedSource();
+      verifyLibraryWriteSources(write);
+      verifyLibraryWrite(write);
     } catch (error) {
       try {
-        if (GM_getValue(writes[0].key, null) === writes[0].value) GM_deleteValue(writes[0].key);
+        if (GM_getValue(write.key, void 0) === write.value) GM_deleteValue(write.key);
       } catch (cleanupError) {
         throw new Error("Library save could not be completed or undone. Refresh the list before retrying.");
       }
       throw error;
     }
     finalizeLibraryWrites(writes);
-    return { added: !writes[0].updated, updated: writes[0].updated, id: writes[0].id };
+    return { added: !write.updated, updated: write.updated, id: write.id };
   }
   function verifyLibraryCapacity(reader2 = null) {
     const limits = readLibraryLimits(), state = reader2 ? reader2.read() : readSessionLibrary();
@@ -3552,6 +3610,7 @@ underlying system, so should run in the browser, Node, or Plask.
   var checkpointInterval = 6e4;
   var reader = createLibraryReader();
   var checkpoint = { room: "", identity: "", signature: "", phase: "", attemptedAt: null, savedAt: null, error: "" };
+  var preparation = null;
   function automaticLibraryStatus(room2) {
     return checkpoint.room === room2 && checkpoint.identity === room2 + ":" + runtime.sessionStartedAt + ":" + runtime.activeRoomEpoch ? __spreadValues({}, checkpoint) : { savedAt: null, error: "" };
   }
@@ -3565,54 +3624,93 @@ underlying system, so should run in the browser, Node, or Plask.
     } : null;
   }
   function clearAutomaticLibraryStatus(room2) {
-    if (checkpoint.room === room2) checkpoint = { room: room2, identity: "", signature: "", phase: "", attemptedAt: null, savedAt: null, error: "" };
+    if (checkpoint.room === room2) {
+      checkpoint = { room: room2, identity: "", signature: "", phase: "", attemptedAt: null, savedAt: null, error: "" };
+      preparation = null;
+    }
     reader.clear();
   }
-  function keepFavoriteSession(room2, force = false) {
+  function checkpointContext(room2) {
     if (!room2 || room2 === "unknown" || !runtime.history.timestamps.length) return;
+    const key = getStorageKey(room2);
+    if (runtime.activeSessionStorageKey !== key) return;
+    const identity2 = room2 + ":" + runtime.sessionStartedAt + ":" + runtime.activeRoomEpoch;
+    if (checkpoint.identity !== identity2) {
+      checkpoint = { room: room2, identity: identity2, signature: "", phase: "", attemptedAt: null, savedAt: null, error: "" };
+      preparation = null;
+    }
+    if (!readModelFavorite(room2).autoKeep) {
+      clearAutomaticLibraryStatus(room2);
+      return;
+    }
+    if (getRoomEpoch(key) !== runtime.activeRoomEpoch) return;
+    const history = runtime.history;
+    checkpoint.minimumMinutes = readAutomaticKeepingMinutes();
+    checkpoint.coveredMs = recordedCoverageMs(history);
+    checkpoint.waiting = checkpoint.coveredMs < checkpoint.minimumMinutes * 6e4;
+    if (checkpoint.waiting) {
+      checkpoint.error = "";
+      return;
+    }
+    const phase = [runtime.isPaused, runtime.isStopped, runtime.stoppedAt].join(":");
+    const signature = [history.timestamps[0], history.timestamps.at(-1), history.timestamps.length, phase].join(":");
+    return { signature, phase };
+  }
+  function writeCheckpoint(room2, signature, prepared) {
+    const archive = captureLiveSessionFile(room2);
+    const result = keepSessionInLibrary(archive, "", prepared ? { read: () => reader.read(prepared) } : reader);
+    checkpoint.signature = signature;
+    checkpoint.savedAt = Date.now();
+    checkpoint.error = "";
+    return result;
+  }
+  function checkpointFailed(room2, error) {
+    checkpoint.room = room2;
+    checkpoint.error = error.message || String(error);
+    return { error: checkpoint.error };
+  }
+  function prepareCheckpoint(room2, onSettled) {
+    const job = { state: checkpoint, history: runtime.history, generation: runtime.initGuard, url: location.href };
+    preparation = job;
+    const current = () => preparation === job && checkpoint === job.state && runtime.history === job.history && runtime.initGuard === job.generation && location.href === job.url;
+    async function run() {
+      let refresh = false;
+      try {
+        const prepared = await reader.prepare(current);
+        if (!current()) return;
+        refresh = true;
+        const context = checkpointContext(room2);
+        if (context) writeCheckpoint(room2, context.signature, prepared);
+      } catch (error) {
+        if (current()) {
+          checkpointFailed(room2, error);
+          refresh = true;
+        }
+      } finally {
+        if (preparation === job) preparation = null;
+        if (refresh && runtime.initGuard === job.generation && location.href === job.url) onSettled();
+      }
+    }
+    void run();
+  }
+  function keepFavoriteSession(room2, force = false, onSettled = null) {
     try {
-      const key = getStorageKey(room2);
-      if (runtime.activeSessionStorageKey !== key) return;
-      const identity2 = room2 + ":" + runtime.sessionStartedAt + ":" + runtime.activeRoomEpoch;
-      if (checkpoint.identity !== identity2) checkpoint = { room: room2, identity: identity2, signature: "", phase: "", attemptedAt: null, savedAt: null, error: "" };
-      const preference = readModelFavorite(room2);
-      if (!preference.autoKeep) {
-        clearAutomaticLibraryStatus(room2);
-        return;
-      }
-      if (getRoomEpoch(key) !== runtime.activeRoomEpoch) return;
-      const history = runtime.history;
-      const minimumMinutes = readAutomaticKeepingMinutes();
-      checkpoint.minimumMinutes = minimumMinutes;
-      checkpoint.coveredMs = recordedCoverageMs(history);
-      checkpoint.waiting = checkpoint.coveredMs < minimumMinutes * 6e4;
-      if (checkpoint.waiting) {
-        checkpoint.error = "";
-        return;
-      }
-      const signature = [
-        history.timestamps[0],
-        history.timestamps.at(-1),
-        history.timestamps.length,
-        runtime.isPaused,
-        runtime.isStopped,
-        runtime.stoppedAt
-      ].join(":");
-      const phase = [runtime.isPaused, runtime.isStopped, runtime.stoppedAt].join(":");
+      const context = checkpointContext(room2);
+      if (!context) return;
+      const { signature, phase } = context;
       const transition = checkpoint.phase && checkpoint.phase !== phase;
       if (!force && (signature === checkpoint.signature && !checkpoint.error || !transition && checkpoint.attemptedAt !== null && Date.now() - checkpoint.attemptedAt < checkpointInterval)) return;
+      if (onSettled && !force && !transition && preparation) return;
       checkpoint.attemptedAt = Date.now();
       checkpoint.phase = phase;
-      const archive = captureLiveSessionFile(room2);
-      const result = keepSessionInLibrary(archive, "", reader);
-      checkpoint.signature = signature;
-      checkpoint.savedAt = Date.now();
-      checkpoint.error = "";
-      return result;
+      if (onSettled && !force && !transition) {
+        prepareCheckpoint(room2, onSettled);
+        return;
+      }
+      preparation = null;
+      return writeCheckpoint(room2, signature);
     } catch (error) {
-      checkpoint.room = room2;
-      checkpoint.error = error.message || String(error);
-      return { error: checkpoint.error };
+      return checkpointFailed(room2, error);
     }
   }
 
@@ -5561,253 +5659,6 @@ underlying system, so should run in the browser, Node, or Plask.
       if (current()) alert("Could not open session file: " + error.message);
       return false;
     }
-  }
-
-  // src/analysis-chart-data.js
-  function analysisSampleIndex(times, time) {
-    let left = 0, right = times.length;
-    while (left < right) {
-      const mid = left + right >>> 1;
-      if (times[mid] <= time) left = mid + 1;
-      else right = mid;
-    }
-    return left - 1;
-  }
-  function inspectAnalysisSample(series, time) {
-    const index = analysisSampleIndex(series.times, time);
-    if (index < 0 || time > series.times.at(-1)) return { kind: "outside", index: -1, value: null, timestamp: null };
-    if (series.times[index] !== time && series.breaks[index + 1]) return { kind: "gap", index, value: null, timestamp: null };
-    return { kind: series.times[index] === time ? "sample" : "held", index, value: series.values[index], timestamp: series.timestamps[index] };
-  }
-  function buildAnalysisPlot(series, start, end, width) {
-    const { times, values, breaks } = series;
-    const points = [];
-    let bucket = null, move = true, maximum = 1, last = -1;
-    function flush() {
-      if (!bucket) return;
-      const indices = [bucket.first, bucket.low, bucket.high, bucket.last].sort((a, b) => a - b);
-      indices.forEach((index, i) => {
-        if (i && index === indices[i - 1]) return;
-        points.push({ time: Math.max(start, times[index]), value: values[index], index, move });
-        move = false;
-      });
-      bucket = null;
-    }
-    let first = Math.max(0, analysisSampleIndex(times, start));
-    while (first > 0 && times[first - 1] === start) first--;
-    for (let i = first; i < times.length && times[i] <= end; i++) {
-      if (times[i] < start && (i + 1 === times.length || breaks[i + 1])) continue;
-      const column = end > start ? Math.floor((Math.max(start, times[i]) - start) / (end - start) * width) : 0;
-      if (breaks[i]) {
-        flush();
-        move = true;
-      }
-      if (!bucket || bucket.column !== column) {
-        flush();
-        bucket = { column, first: i, last: i, low: i, high: i };
-      } else {
-        bucket.last = i;
-        if (values[i] < values[bucket.low]) bucket.low = i;
-        if (values[i] > values[bucket.high]) bucket.high = i;
-      }
-      maximum = Math.max(maximum, values[i]);
-      last = i;
-    }
-    flush();
-    if (last >= 0 && last + 1 < times.length && !breaks[last + 1] && times[last + 1] > end && times[last] < end) {
-      points.push({ time: end, value: values[last], index: last, move: false });
-    }
-    return { points, maximum };
-  }
-  function zoomAnalysisWindow(span, start, end, factor, anchor) {
-    if (!Number.isFinite(span) || span < 0 || !Number.isFinite(factor) || factor <= 0) throw new Error("Invalid chart range.");
-    if (!span) return [0, 0];
-    const width = Math.min(span, Math.max(Math.min(1e3, span), (end - start) * factor));
-    const center = Math.max(start, Math.min(end, anchor));
-    const ratio = end > start ? (center - start) / (end - start) : 0.5;
-    const left = Math.max(0, Math.min(span - width, center - width * ratio));
-    return [left, left + width];
-  }
-  function visibleAnalysisWindow(series, hidden, axisMs) {
-    if (!Number.isFinite(axisMs) || axisMs < 0) throw new Error("Invalid chart range.");
-    let first = Infinity, last = -Infinity;
-    series.forEach((source, index) => {
-      if (hidden.has(index)) return;
-      source.times.forEach((time, sample) => {
-        const value = source.values[sample];
-        if (!Number.isFinite(time) || time < 0 || time > axisMs || !Number.isSafeInteger(value) || value < 0) return;
-        first = Math.min(first, time);
-        last = Math.max(last, time);
-      });
-    });
-    if (first === Infinity) return [0, axisMs];
-    const width = Math.min(axisMs, Math.max(1e3, last - first));
-    const start = Math.max(0, Math.min(axisMs - width, first - (width - (last - first)) / 2));
-    return [start, start + width];
-  }
-  var COMPARISON_FOREGROUND_COUNT = 30;
-  var COMPARISON_BACKGROUND_OPACITY = 0.12;
-  var ANALYSIS_LINE_PAGE_SIZE = 30;
-  function comparisonOpacity(rank) {
-    if (rank >= COMPARISON_FOREGROUND_COUNT) return COMPARISON_BACKGROUND_OPACITY;
-    const minimum = 0.25;
-    const remaining = (COMPARISON_FOREGROUND_COUNT - 1 - rank) / (COMPARISON_FOREGROUND_COUNT - 1);
-    return minimum + (1 - minimum) * remaining;
-  }
-  function savedComparisonOpacity(rank, fadeStartRank = 1) {
-    if (rank < fadeStartRank) return 1;
-    if (rank >= COMPARISON_FOREGROUND_COUNT) return COMPARISON_BACKGROUND_OPACITY;
-    const remaining = (COMPARISON_FOREGROUND_COUNT - 1 - rank) / (COMPARISON_FOREGROUND_COUNT - 1 - fadeStartRank);
-    return 0.25 + 0.5 * remaining;
-  }
-  function comparisonSeriesOrder(series, rankTimes) {
-    const at = (index) => {
-      var _a;
-      return Number.isFinite(rankTimes == null ? void 0 : rankTimes[index]) ? rankTimes[index] : (_a = series[index].timestamps[0]) != null ? _a : -Infinity;
-    };
-    const newestFirst = series.map((_, index) => index).sort((a, b) => at(b) - at(a) || a - b);
-    const ranks = new Array(series.length);
-    newestFirst.forEach((index, rank) => {
-      ranks[index] = rank;
-    });
-    return { newestFirst, ranks };
-  }
-  var darkComparisonColors = ["#ff69b4", "#79baff", "#68d391", "#ffd166", "#c4a3ff", "#ff987d", "#47c9cf", "#eaa1e8", "#b5cf63", "#e99c55", "#92a3e8", "#f87192"];
-  var brightComparisonColors = ["#b42370", "#175db0", "#176f36", "#835900", "#7140a6", "#a23c20", "#08767c", "#96558d", "#557315", "#98530d", "#414b9d", "#9e2f48"];
-  function comparisonLineColor(index, dark = true) {
-    index = Number.isSafeInteger(index) && index >= 0 ? index : 0;
-    const curated = dark ? darkComparisonColors : brightComparisonColors;
-    if (index < curated.length) return curated[index];
-    const generated = index - curated.length, hue = (23 + generated * 137.50776405003785) % 360;
-    const saturation = [68, 82, 58][Math.floor(generated / 36) % 3];
-    const lightness = (dark ? [68, 57, 78] : [35, 44, 27])[Math.floor(generated / 12) % 3];
-    return "hsl(" + hue.toFixed(3) + " " + saturation + "% " + lightness + "%)";
-  }
-  function comparisonLabel(index) {
-    let label = "";
-    for (let value = index + 1; value > 0; value = Math.floor((value - 1) / 26)) {
-      label = String.fromCharCode(65 + (value - 1) % 26) + label;
-    }
-    return label;
-  }
-
-  // src/analysis-clock-data.js
-  var CLOCK_DAY_MS = 24 * 60 * 60 * 1e3;
-  function clockTime(timestamp3) {
-    const date = new Date(timestamp3);
-    return ((date.getHours() * 60 + date.getMinutes()) * 60 + date.getSeconds()) * 1e3 + date.getMilliseconds();
-  }
-  function clockSessionDuration(archive) {
-    const { timestamps } = archive.session.history;
-    if (!timestamps.length) return 0;
-    let first = Infinity, last = -Infinity;
-    for (const time of timestamps) {
-      first = Math.min(first, time);
-      last = Math.max(last, time);
-    }
-    const start = archive.session.sessionStartedAt;
-    if (typeof start === "number") first = Math.min(first, start);
-    return Math.max(last - first, archive.session.pausedElapsedTime || 0);
-  }
-  function clockPieces(from, to) {
-    const pieces = [];
-    while (from < to) {
-      const date = new Date(from), offset = date.getTimezoneOffset();
-      date.setHours(24, 0, 0, 0);
-      let end = Math.min(to, date.getTime());
-      if (new Date(end - 1).getTimezoneOffset() !== offset) {
-        let lo = from, hi = end;
-        while (hi - lo > 1) {
-          const mid = Math.floor((lo + hi) / 2);
-          if (new Date(mid).getTimezoneOffset() === offset) lo = mid;
-          else hi = mid;
-        }
-        end = hi;
-      }
-      const start = clockTime(from);
-      pieces.push({ start, end: Math.min(CLOCK_DAY_MS, start + end - from) });
-      from = end;
-    }
-    return pieces;
-  }
-  function projectClockSeries(source) {
-    const result = { segments: [], gaps: [], navigation: [], clockChanged: false };
-    let segment = null;
-    function begin() {
-      segment = { times: [], values: [], breaks: [], timestamps: [], indices: [], real: [] };
-      result.segments.push(segment);
-    }
-    function add(time, index, real) {
-      segment.times.push(time);
-      segment.values.push(source.values[index]);
-      segment.breaks.push(false);
-      segment.timestamps.push(source.timestamps[index]);
-      segment.indices.push(index);
-      segment.real.push(real);
-    }
-    for (let i = 0; i < source.timestamps.length; i++) {
-      const current = source.timestamps[i], time = clockTime(current);
-      result.navigation.push(time);
-      if (!i) {
-        begin();
-        add(time, i, true);
-        continue;
-      }
-      const previous = source.timestamps[i - 1];
-      if (current < previous) {
-        result.clockChanged = true;
-        begin();
-        add(time, i, true);
-        continue;
-      }
-      if (current === previous) {
-        if (source.breaks[i]) begin();
-        add(time, i, true);
-        continue;
-      }
-      const pieces = clockPieces(previous, current);
-      if (new Date(previous).getTimezoneOffset() !== new Date(current).getTimezoneOffset()) result.clockChanged = true;
-      if (source.breaks[i]) {
-        result.gaps.push(...pieces);
-        begin();
-        add(time, i, true);
-        continue;
-      }
-      pieces.forEach((piece, j) => {
-        if (j) {
-          begin();
-          add(piece.start, i - 1, false);
-        }
-        add(piece.end, i - 1, false);
-      });
-      if (time !== segment.times.at(-1)) begin();
-      add(time, i, true);
-    }
-    result.navigation = [...new Set(result.navigation)].sort((a, b) => a - b);
-    return result;
-  }
-  function inspectClockSample(projection, time) {
-    const matches = [];
-    for (const segment of projection.segments) {
-      if (time === segment.times.at(-1) && !segment.real.at(-1)) continue;
-      const sample = inspectAnalysisSample(segment, time);
-      if (sample.value === null) continue;
-      const index = segment.indices[sample.index], timestamp3 = sample.timestamp;
-      const kind = sample.kind === "sample" && segment.real[sample.index] ? "sample" : "held";
-      if (!matches.some((match) => match.index === index)) matches.push({ kind, index, value: sample.value, timestamp: timestamp3 });
-    }
-    return { matches, kind: matches.length ? "covered" : projection.gaps.some((gap) => time >= gap.start && time <= gap.end) ? "gap" : "outside" };
-  }
-  function buildClockPlot(projection, start, end, width) {
-    const points = [];
-    let maximum = 1;
-    for (const segment of projection.segments) {
-      if (segment.times[0] > end || segment.times.at(-1) < start) continue;
-      const plot = buildAnalysisPlot(segment, start, end, width);
-      points.push(...plot.points);
-      maximum = Math.max(maximum, plot.maximum);
-    }
-    return { points, maximum };
   }
 
   // src/analysis-follow.js
@@ -7886,9 +7737,14 @@ underlying system, so should run in the browser, Node, or Plask.
     return { times, values, breaks: history.breaks || times.map(() => false) };
   }
   function summarizeSession(archive, metric = "room", threshold = 100, limitMs = Infinity) {
+    validateSummaryRange(threshold, limitMs);
+    const series = analysisSeries(archive, metric);
+    return summarizeAnalysisSeries(archive, metric, series, threshold, Math.min(series.times.at(-1) || 0, limitMs));
+  }
+  function validateSummaryRange(threshold, limitMs) {
     if (!Number.isFinite(threshold) || threshold < 0 || !(limitMs >= 0)) throw new Error("Invalid summary range or threshold.");
-    const { times, values, breaks } = analysisSeries(archive, metric);
-    const end = Math.min(times.length ? times[times.length - 1] : 0, limitMs);
+  }
+  function summarizeAnalysisSeries(archive, metric, { times, values, breaks }, threshold, end) {
     let coveredMs = 0, weighted = 0, registeredWeight = 0, tokenWeight = 0, atOrAboveMs = 0, peak = 0, samples = 0;
     let peakTime = null;
     for (let i = 0; i < times.length && times[i] <= end; i++) {
@@ -7958,16 +7814,8 @@ underlying system, so should run in the browser, Node, or Plask.
     });
   }
   function compareSessions(a, b, metric = "room", threshold = 100, sharedLength = true) {
-    const sa = analysisSeries(a, metric), sb = analysisSeries(b, metric);
-    const spanA = sa.times.length ? sa.times[sa.times.length - 1] : 0;
-    const spanB = sb.times.length ? sb.times[sb.times.length - 1] : 0;
-    const limitMs = sharedLength ? Math.min(spanA, spanB) : Infinity;
-    return {
-      a: summarizeSession(a, metric, threshold, limitMs),
-      b: summarizeSession(b, metric, threshold, limitMs),
-      limitMs,
-      axisMs: sharedLength ? limitMs : Math.max(spanA, spanB)
-    };
+    const { summaries, limitMs, axisMs } = compareRecordingSet([a, b], metric, threshold, sharedLength);
+    return { a: summaries[0], b: summaries[1], limitMs, axisMs };
   }
   var MAX_COMPARE_RECORDINGS = Infinity;
   var MIXED_MODEL_COMPARE_RECORDINGS = Infinity;
@@ -7975,16 +7823,31 @@ underlying system, so should run in the browser, Node, or Plask.
     return Infinity;
   }
   function compareRecordingSet(archives, metric = "room", threshold = 100, sharedLength = true) {
-    if (!archives.length) throw new Error("Choose at least one session to compare.");
-    const spans = archives.map((archive) => analysisSeries(archive, metric).times.at(-1) || 0);
+    return compareRecordingAnalyses(archives.map((archive) => createRecordingAnalysis(archive, metric)), threshold, sharedLength);
+  }
+  function createRecordingAnalysis(archive, metric) {
+    const series = __spreadProps(__spreadValues({}, analysisSeries(archive, metric)), { timestamps: archive.session.history.timestamps });
+    const spanMs = series.times.at(-1) || 0;
+    let summary = null;
+    return { series, spanMs, summarize(threshold, limitMs) {
+      validateSummaryRange(threshold, limitMs);
+      const end = Math.min(spanMs, limitMs);
+      if (!summary || summary.end !== end || summary.threshold !== threshold) {
+        summary = { end, threshold, value: summarizeAnalysisSeries(archive, metric, series, threshold, end) };
+      }
+      return summary.value;
+    } };
+  }
+  function compareRecordingAnalyses(analyses, threshold, sharedLength) {
+    if (!analyses.length) throw new Error("Choose at least one session to compare.");
     let minimum = Infinity, maximum = 0;
-    for (const span of spans) {
-      minimum = Math.min(minimum, span);
-      maximum = Math.max(maximum, span);
+    for (const { spanMs } of analyses) {
+      minimum = Math.min(minimum, spanMs);
+      maximum = Math.max(maximum, spanMs);
     }
     const limitMs = sharedLength ? minimum : Infinity;
     return {
-      summaries: archives.map((archive) => summarizeSession(archive, metric, threshold, limitMs)),
+      summaries: analyses.map((analysis) => analysis.summarize(threshold, limitMs)),
       axisMs: sharedLength ? limitMs : maximum,
       limitMs
     };
@@ -8163,20 +8026,30 @@ underlying system, so should run in the browser, Node, or Plask.
       for (const write of writes) {
         const before = GM_getValue(write.key, void 0);
         if (Object.prototype.hasOwnProperty.call(write, "expectedBefore") && before !== write.expectedBefore) throw new Error("Model favorites changed in another tab. Refresh and retry.");
+        if (write.replaces) verifyLibraryWriteSources(write);
         touched.push(__spreadProps(__spreadValues({}, write), { before }));
         GM_setValue(write.key, write.value);
+      }
+      if (newLibrary.length) verifyLibraryCapacity();
+      for (const write of writes) {
+        if (write.replaces) {
+          verifyLibraryWriteSources(write);
+          verifyLibraryWrite(write);
+        } else if (GM_getValue(write.key, void 0) !== write.value) {
+          throw new Error("A backup write could not be verified. Try again.");
+        }
       }
       for (const { room: room2, epoch } of epochs) {
         if (GM_getValue(runtime.ALL_TIME_EPOCH_PREFIX + room2, "initial") !== epoch) throw new Error("ATH was cleared in another tab during restore.");
       }
-      if (newLibrary.length) verifyLibraryCapacity();
     } catch (error) {
       let rollbackFailed = false;
       for (const write of touched.reverse()) {
         try {
-          if (GM_getValue(write.key, null) !== write.value) continue;
+          if (GM_getValue(write.key, void 0) !== write.value) continue;
           if (write.before === void 0) GM_deleteValue(write.key);
           else GM_setValue(write.key, write.before);
+          if (GM_getValue(write.key, void 0) !== write.before) rollbackFailed = true;
         } catch (rollbackError) {
           rollbackFailed = true;
         }
@@ -8891,6 +8764,253 @@ underlying system, so should run in the browser, Node, or Plask.
 <footer class="tools-appearance"><label class="tools-opacity-controls"><span>Transparency</span><input id="tools-opacity-slider" type="range" min="30" max="100" value="95" aria-label="Library background opacity"><span id="tools-opacity-value">95%</span></label><div id="tools-appearance-status" role="status"></div></footer>`;
   }
 
+  // src/analysis-chart-data.js
+  function analysisSampleIndex(times, time) {
+    let left = 0, right = times.length;
+    while (left < right) {
+      const mid = left + right >>> 1;
+      if (times[mid] <= time) left = mid + 1;
+      else right = mid;
+    }
+    return left - 1;
+  }
+  function inspectAnalysisSample(series, time) {
+    const index = analysisSampleIndex(series.times, time);
+    if (index < 0 || time > series.times.at(-1)) return { kind: "outside", index: -1, value: null, timestamp: null };
+    if (series.times[index] !== time && series.breaks[index + 1]) return { kind: "gap", index, value: null, timestamp: null };
+    return { kind: series.times[index] === time ? "sample" : "held", index, value: series.values[index], timestamp: series.timestamps[index] };
+  }
+  function buildAnalysisPlot(series, start, end, width) {
+    const { times, values, breaks } = series;
+    const points = [];
+    let bucket = null, move = true, maximum = 1, last = -1;
+    function flush() {
+      if (!bucket) return;
+      const indices = [bucket.first, bucket.low, bucket.high, bucket.last].sort((a, b) => a - b);
+      indices.forEach((index, i) => {
+        if (i && index === indices[i - 1]) return;
+        points.push({ time: Math.max(start, times[index]), value: values[index], index, move });
+        move = false;
+      });
+      bucket = null;
+    }
+    let first = Math.max(0, analysisSampleIndex(times, start));
+    while (first > 0 && times[first - 1] === start) first--;
+    for (let i = first; i < times.length && times[i] <= end; i++) {
+      if (times[i] < start && (i + 1 === times.length || breaks[i + 1])) continue;
+      const column = end > start ? Math.floor((Math.max(start, times[i]) - start) / (end - start) * width) : 0;
+      if (breaks[i]) {
+        flush();
+        move = true;
+      }
+      if (!bucket || bucket.column !== column) {
+        flush();
+        bucket = { column, first: i, last: i, low: i, high: i };
+      } else {
+        bucket.last = i;
+        if (values[i] < values[bucket.low]) bucket.low = i;
+        if (values[i] > values[bucket.high]) bucket.high = i;
+      }
+      maximum = Math.max(maximum, values[i]);
+      last = i;
+    }
+    flush();
+    if (last >= 0 && last + 1 < times.length && !breaks[last + 1] && times[last + 1] > end && times[last] < end) {
+      points.push({ time: end, value: values[last], index: last, move: false });
+    }
+    return { points, maximum };
+  }
+  function zoomAnalysisWindow(span, start, end, factor, anchor) {
+    if (!Number.isFinite(span) || span < 0 || !Number.isFinite(factor) || factor <= 0) throw new Error("Invalid chart range.");
+    if (!span) return [0, 0];
+    const width = Math.min(span, Math.max(Math.min(1e3, span), (end - start) * factor));
+    const center = Math.max(start, Math.min(end, anchor));
+    const ratio = end > start ? (center - start) / (end - start) : 0.5;
+    const left = Math.max(0, Math.min(span - width, center - width * ratio));
+    return [left, left + width];
+  }
+  function visibleAnalysisWindow(series, hidden, axisMs) {
+    if (!Number.isFinite(axisMs) || axisMs < 0) throw new Error("Invalid chart range.");
+    let first = Infinity, last = -Infinity;
+    series.forEach((source, index) => {
+      if (hidden.has(index)) return;
+      source.times.forEach((time, sample) => {
+        const value = source.values[sample];
+        if (!Number.isFinite(time) || time < 0 || time > axisMs || !Number.isSafeInteger(value) || value < 0) return;
+        first = Math.min(first, time);
+        last = Math.max(last, time);
+      });
+    });
+    if (first === Infinity) return [0, axisMs];
+    const width = Math.min(axisMs, Math.max(1e3, last - first));
+    const start = Math.max(0, Math.min(axisMs - width, first - (width - (last - first)) / 2));
+    return [start, start + width];
+  }
+  var COMPARISON_FOREGROUND_COUNT = 30;
+  var COMPARISON_BACKGROUND_OPACITY = 0.12;
+  var ANALYSIS_LINE_PAGE_SIZE = 30;
+  function comparisonOpacity(rank) {
+    if (rank >= COMPARISON_FOREGROUND_COUNT) return COMPARISON_BACKGROUND_OPACITY;
+    const minimum = 0.25;
+    const remaining = (COMPARISON_FOREGROUND_COUNT - 1 - rank) / (COMPARISON_FOREGROUND_COUNT - 1);
+    return minimum + (1 - minimum) * remaining;
+  }
+  function savedComparisonOpacity(rank, fadeStartRank = 1) {
+    if (rank < fadeStartRank) return 1;
+    if (rank >= COMPARISON_FOREGROUND_COUNT) return COMPARISON_BACKGROUND_OPACITY;
+    const remaining = (COMPARISON_FOREGROUND_COUNT - 1 - rank) / (COMPARISON_FOREGROUND_COUNT - 1 - fadeStartRank);
+    return 0.25 + 0.5 * remaining;
+  }
+  function comparisonSeriesOrder(series, rankTimes) {
+    const at = (index) => {
+      var _a;
+      return Number.isFinite(rankTimes == null ? void 0 : rankTimes[index]) ? rankTimes[index] : (_a = series[index].timestamps[0]) != null ? _a : -Infinity;
+    };
+    const newestFirst = series.map((_, index) => index).sort((a, b) => at(b) - at(a) || a - b);
+    const ranks = new Array(series.length);
+    newestFirst.forEach((index, rank) => {
+      ranks[index] = rank;
+    });
+    return { newestFirst, ranks };
+  }
+  var darkComparisonColors = ["#ff69b4", "#79baff", "#68d391", "#ffd166", "#c4a3ff", "#ff987d", "#47c9cf", "#eaa1e8", "#b5cf63", "#e99c55", "#92a3e8", "#f87192"];
+  var brightComparisonColors = ["#b42370", "#175db0", "#176f36", "#835900", "#7140a6", "#a23c20", "#08767c", "#96558d", "#557315", "#98530d", "#414b9d", "#9e2f48"];
+  function comparisonLineColor(index, dark = true) {
+    index = Number.isSafeInteger(index) && index >= 0 ? index : 0;
+    const curated = dark ? darkComparisonColors : brightComparisonColors;
+    if (index < curated.length) return curated[index];
+    const generated = index - curated.length, hue = (23 + generated * 137.50776405003785) % 360;
+    const saturation = [68, 82, 58][Math.floor(generated / 36) % 3];
+    const lightness = (dark ? [68, 57, 78] : [35, 44, 27])[Math.floor(generated / 12) % 3];
+    return "hsl(" + hue.toFixed(3) + " " + saturation + "% " + lightness + "%)";
+  }
+  function comparisonLabel(index) {
+    let label = "";
+    for (let value = index + 1; value > 0; value = Math.floor((value - 1) / 26)) {
+      label = String.fromCharCode(65 + (value - 1) % 26) + label;
+    }
+    return label;
+  }
+
+  // src/analysis-clock-data.js
+  var CLOCK_DAY_MS = 24 * 60 * 60 * 1e3;
+  function clockTime(timestamp3) {
+    const date = new Date(timestamp3);
+    return ((date.getHours() * 60 + date.getMinutes()) * 60 + date.getSeconds()) * 1e3 + date.getMilliseconds();
+  }
+  function clockSessionDuration(archive) {
+    const { timestamps } = archive.session.history;
+    if (!timestamps.length) return 0;
+    let first = Infinity, last = -Infinity;
+    for (const time of timestamps) {
+      first = Math.min(first, time);
+      last = Math.max(last, time);
+    }
+    const start = archive.session.sessionStartedAt;
+    if (typeof start === "number") first = Math.min(first, start);
+    return Math.max(last - first, archive.session.pausedElapsedTime || 0);
+  }
+  function clockPieces(from, to) {
+    const pieces = [];
+    while (from < to) {
+      const date = new Date(from), offset = date.getTimezoneOffset();
+      date.setHours(24, 0, 0, 0);
+      let end = Math.min(to, date.getTime());
+      if (new Date(end - 1).getTimezoneOffset() !== offset) {
+        let lo = from, hi = end;
+        while (hi - lo > 1) {
+          const mid = Math.floor((lo + hi) / 2);
+          if (new Date(mid).getTimezoneOffset() === offset) lo = mid;
+          else hi = mid;
+        }
+        end = hi;
+      }
+      const start = clockTime(from);
+      pieces.push({ start, end: Math.min(CLOCK_DAY_MS, start + end - from) });
+      from = end;
+    }
+    return pieces;
+  }
+  function projectClockSeries(source) {
+    const result = { segments: [], gaps: [], navigation: [], clockChanged: false };
+    let segment = null;
+    function begin() {
+      segment = { times: [], values: [], breaks: [], timestamps: [], indices: [], real: [] };
+      result.segments.push(segment);
+    }
+    function add(time, index, real) {
+      segment.times.push(time);
+      segment.values.push(source.values[index]);
+      segment.breaks.push(false);
+      segment.timestamps.push(source.timestamps[index]);
+      segment.indices.push(index);
+      segment.real.push(real);
+    }
+    for (let i = 0; i < source.timestamps.length; i++) {
+      const current = source.timestamps[i], time = clockTime(current);
+      result.navigation.push(time);
+      if (!i) {
+        begin();
+        add(time, i, true);
+        continue;
+      }
+      const previous = source.timestamps[i - 1];
+      if (current < previous) {
+        result.clockChanged = true;
+        begin();
+        add(time, i, true);
+        continue;
+      }
+      if (current === previous) {
+        if (source.breaks[i]) begin();
+        add(time, i, true);
+        continue;
+      }
+      const pieces = clockPieces(previous, current);
+      if (new Date(previous).getTimezoneOffset() !== new Date(current).getTimezoneOffset()) result.clockChanged = true;
+      if (source.breaks[i]) {
+        result.gaps.push(...pieces);
+        begin();
+        add(time, i, true);
+        continue;
+      }
+      pieces.forEach((piece, j) => {
+        if (j) {
+          begin();
+          add(piece.start, i - 1, false);
+        }
+        add(piece.end, i - 1, false);
+      });
+      if (time !== segment.times.at(-1)) begin();
+      add(time, i, true);
+    }
+    result.navigation = [...new Set(result.navigation)].sort((a, b) => a - b);
+    return result;
+  }
+  function inspectClockSample(projection, time) {
+    const matches = [];
+    for (const segment of projection.segments) {
+      if (time === segment.times.at(-1) && !segment.real.at(-1)) continue;
+      const sample = inspectAnalysisSample(segment, time);
+      if (sample.value === null) continue;
+      const index = segment.indices[sample.index], timestamp3 = sample.timestamp;
+      const kind = sample.kind === "sample" && segment.real[sample.index] ? "sample" : "held";
+      if (!matches.some((match) => match.index === index)) matches.push({ kind, index, value: sample.value, timestamp: timestamp3 });
+    }
+    return { matches, kind: matches.length ? "covered" : projection.gaps.some((gap) => time >= gap.start && time <= gap.end) ? "gap" : "outside" };
+  }
+  function buildClockPlot(projection, start, end, width) {
+    const points = [];
+    let maximum = 1;
+    for (const segment of projection.segments) {
+      if (segment.times[0] > end || segment.times.at(-1) < start) continue;
+      const plot = buildAnalysisPlot(segment, start, end, width);
+      points.push(...plot.points);
+      maximum = Math.max(maximum, plot.maximum);
+    }
+    return { points, maximum };
+  }
+
   // src/analysis-chart-view.js
   function renderAnalysisChart(parent, series, labels, axisMs, metricLabel, savedState = null, axisMode = "elapsed", config = {}) {
     var _a;
@@ -8911,7 +9031,47 @@ underlying system, so should run in the browser, Node, or Plask.
       if (hidden.size === series.length && !config.allowAllHidden) hidden.delete(0);
       fitWindow(savedState.axisMs, datedAxis() ? (savedState.originAt || 0) - (config.originAt || 0) : 0);
     }
-    let plotCache = null;
+    let plotCache = /* @__PURE__ */ new WeakMap(), boundsCache = /* @__PURE__ */ new WeakMap();
+    const immutableClocks = /* @__PURE__ */ new WeakMap();
+    const immutableSeries = (source) => Object.isFrozen(source) && ["times", "values", "breaks", "timestamps"].every((key) => Array.isArray(source[key]) && Object.isFrozen(source[key]));
+    function immutableClock(clock3) {
+      if (immutableClocks.has(clock3)) return true;
+      if (!clock3 || !Object.isFrozen(clock3) || !Object.isFrozen(clock3.segments) || !clock3.segments.every(immutableSeries)) return false;
+      immutableClocks.set(clock3, true);
+      return true;
+    }
+    function seriesPlot(source, plotWidth) {
+      const clockMode = axisMode === "clock", clock3 = clockMode ? source.clock : null;
+      const cacheable = immutableSeries(source) && (!clockMode || immutableClock(clock3));
+      const cached = cacheable ? plotCache.get(source) : null;
+      if (cached && cached.start === start && cached.end === end && cached.width === plotWidth && cached.clock === clock3) return cached.plot;
+      const plot = clockMode ? buildClockPlot(clock3, start, end, plotWidth) : buildAnalysisPlot(source, start, end, plotWidth);
+      if (cacheable) plotCache.set(source, { start, end, width: plotWidth, clock: clock3, plot });
+      return plot;
+    }
+    function visibleWindow() {
+      if (!series.every(immutableSeries)) return visibleAnalysisWindow(series, hidden, axisMs);
+      if (!Number.isFinite(axisMs) || axisMs < 0) throw new Error("Invalid chart range.");
+      let first = Infinity, last = -Infinity;
+      series.forEach((source, index) => {
+        if (hidden.has(index)) return;
+        let times = boundsCache.get(source);
+        if (!times) {
+          times = source.times.filter((time, sample) => Number.isFinite(time) && time >= 0 && Number.isSafeInteger(source.values[sample]) && source.values[sample] >= 0);
+          if (times.some((time, sample) => sample && time < times[sample - 1])) times.sort((a, b) => a - b);
+          boundsCache.set(source, times);
+        }
+        const endIndex = analysisSampleIndex(times, axisMs);
+        if (endIndex >= 0) {
+          first = Math.min(first, times[0]);
+          last = Math.max(last, times[endIndex]);
+        }
+      });
+      if (first === Infinity) return [0, axisMs];
+      const width2 = Math.min(axisMs, Math.max(1e3, last - first));
+      const left2 = Math.max(0, Math.min(axisMs - width2, first - (width2 - (last - first)) / 2));
+      return [left2, left2 + width2];
+    }
     const number = (value) => value.toLocaleString(void 0, { maximumFractionDigits: 2 });
     const elapsed = (ms) => number(ms / 6e4) + "m";
     const clock2 = (ms) => {
@@ -8931,7 +9091,7 @@ underlying system, so should run in the browser, Node, or Plask.
     panLeft.setAttribute("aria-label", "Pan earlier");
     const panRight = toolButton(controls, "›", () => pan(1), "tools-chart-pan-right");
     panRight.setAttribute("aria-label", "Pan later");
-    toolButton(controls, "Full range", resetRange, "tools-chart-reset");
+    toolButton(controls, axisMode === "timeline" ? "Reset zoom" : "Full range", resetRange, "tools-chart-reset");
     const pin = toolButton(controls, "Pin cursor", () => {
       pinned = !pinned;
       inspect();
@@ -9154,13 +9314,7 @@ underlying system, so should run in the browser, Node, or Plask.
       const style = window.getComputedStyle(parent), isDark = ((_b = parent.closest("[data-theme]")) == null ? void 0 : _b.dataset.theme) !== "bright";
       legendDark = isDark;
       legendBackground = style.getPropertyValue("--panel-muted").trim();
-      if (!plotCache || plotCache.series !== series || plotCache.start !== start || plotCache.end !== end || plotCache.width !== right - left) {
-        plotCache = { series, start, end, width: right - left, plots: new Array(series.length) };
-      }
-      const plots = series.map((s, j) => {
-        var _a3;
-        return hidden.has(j) ? null : (_a3 = plotCache.plots)[j] || (_a3[j] = axisMode === "clock" ? buildClockPlot(s.clock, start, end, right - left) : buildAnalysisPlot(s, start, end, right - left));
-      });
+      const plots = series.map((source, index) => hidden.has(index) ? null : seriesPlot(source, right - left));
       let maximum = 1;
       for (const plot of plots) if (plot) maximum = Math.max(maximum, plot.maximum);
       ctx.strokeStyle = style.getPropertyValue("--panel-divider").trim();
@@ -9326,7 +9480,7 @@ underlying system, so should run in the browser, Node, or Plask.
       cursor = Math.max(start, Math.min(end, cursor + originShift));
     }
     function fitFullRange() {
-      [start, end] = config.fitVisibleRange ? visibleAnalysisWindow(series, hidden, axisMs) : [0, axisMs];
+      [start, end] = config.fitVisibleRange ? visibleWindow() : [0, axisMs];
       cursor = Math.max(start, Math.min(end, cursor));
     }
     function resetRange() {
@@ -9378,13 +9532,88 @@ underlying system, so should run in the browser, Node, or Plask.
       dispose() {
         disposed = true;
         drag = null;
-        plotCache = null;
+        plotCache = /* @__PURE__ */ new WeakMap();
+        boundsCache = /* @__PURE__ */ new WeakMap();
         bitmap.width = bitmap.height = backgroundBitmap.width = backgroundBitmap.height = 0;
       }
     };
   }
 
   // src/live-model-chart-data.js
+  var preparedRecordings = /* @__PURE__ */ new WeakMap();
+  function validTime(time) {
+    return Number.isSafeInteger(time) && time >= 0 && time <= 864e13;
+  }
+  function freezeSeries(series) {
+    for (const values of Object.values(series)) Object.freeze(values);
+    return Object.freeze(series);
+  }
+  function prepareRecording(archive, metric) {
+    const history = archive.session.history;
+    const cacheable = Object.isFrozen(archive) && Object.isFrozen(archive.session) && Object.isFrozen(history) && Object.isFrozen(history.timestamps) && (!history.breaks || Object.isFrozen(history.breaks)) && (metric === "room" ? Object.isFrozen(history.total) && Object.isFrozen(history.anonymous) : Object.isFrozen(history[metric]));
+    const cached = cacheable ? preparedRecordings.get(archive) : null;
+    if ((cached == null ? void 0 : cached.metric) === metric) return cached.recording;
+    const input = analysisSeries(archive, metric), validTimes = [];
+    let ordered = true, previous = -1;
+    for (const time of history.timestamps) {
+      if (!validTime(time)) continue;
+      if (time < previous) ordered = false;
+      validTimes.push(time);
+      previous = time;
+    }
+    if (!ordered) validTimes.sort((a, b) => a - b);
+    const cutoffs = ordered && validTimes.length === history.timestamps.length ? history.timestamps : validTimes;
+    const prepared = {
+      timestamps: history.timestamps,
+      values: input.values,
+      breaks: input.breaks,
+      cutoffs,
+      latest: cutoffs.at(-1) || 0,
+      cacheable
+    };
+    if (cacheable) preparedRecordings.set(archive, { metric, recording: prepared });
+    return prepared;
+  }
+  function acceptedRecording(prepared, now) {
+    var _a;
+    const bucket = analysisSampleIndex(prepared.cutoffs, now);
+    if (((_a = prepared.accepted) == null ? void 0 : _a.bucket) === bucket) return prepared.accepted;
+    const times = [];
+    const series = { times, values: [], breaks: [], timestamps: times };
+    let previous = -1, interrupted = false, excludedSamples = 0;
+    prepared.timestamps.forEach((time, index) => {
+      const value = prepared.values[index];
+      if (!validTime(time) || time > now || time < previous || !Number.isSafeInteger(value) || value < 0) {
+        excludedSamples++;
+        interrupted = true;
+        return;
+      }
+      series.times.push(time);
+      series.values.push(value);
+      series.breaks.push(interrupted || !!prepared.breaks[index]);
+      previous = time;
+      interrupted = false;
+    });
+    const accepted = { bucket, series: prepared.cacheable ? freezeSeries(series) : series, excludedSamples };
+    if (prepared.cacheable) prepared.accepted = accepted;
+    return accepted;
+  }
+  function projectRecording(prepared, accepted, originAt) {
+    const first = Math.max(0, analysisSampleIndex(accepted.timestamps, originAt)), cached = prepared.projection;
+    if ((cached == null ? void 0 : cached.accepted) === accepted && cached.originAt === originAt && cached.first === first) return cached.series;
+    const timestamps = first ? accepted.timestamps.slice(first) : accepted.timestamps;
+    const series = {
+      times: timestamps.map((time) => time - originAt),
+      values: first ? accepted.values.slice(first) : accepted.values,
+      breaks: first ? accepted.breaks.slice(first) : accepted.breaks,
+      timestamps
+    };
+    if (prepared.cacheable) {
+      freezeSeries(series);
+      prepared.projection = { accepted, originAt, first, series };
+    }
+    return series;
+  }
   function allocateLiveModelColors(rooms, previous = /* @__PURE__ */ new Map(), primaryRoom = "") {
     const selected = [...new Set(rooms)];
     if (selected.some((room2) => typeof room2 !== "string" || !room2.length)) {
@@ -9414,46 +9643,26 @@ underlying system, so should run in the browser, Node, or Plask.
     return colors;
   }
   function buildLiveModelSeries(archives, metric = "room", options = {}) {
+    const prepared = archives.map((archive) => prepareRecording(archive, metric));
     let latest = 0;
-    for (const archive of archives) for (const time of archive.session.history.timestamps) {
-      if (!Number.isSafeInteger(time) || time < 0 || time > 864e13) continue;
-      latest = Math.max(latest, time);
-    }
+    for (const recording of prepared) latest = Math.max(latest, recording.latest);
     const now = options.now === void 0 ? latest : options.now;
     const windowMs = options.windowMs === void 0 ? 36e5 : options.windowMs;
     if (!Number.isSafeInteger(now) || now < 0 || now > 864e13 || !(windowMs === Infinity || Number.isSafeInteger(windowMs) && windowMs > 0)) throw new Error("Invalid live comparison window.");
     let excludedSamples = 0, earliest = Infinity, acceptedLatest = 0;
-    const accepted = archives.map((archive) => {
-      const input = analysisSeries(archive, metric), timestamps = archive.session.history.timestamps;
-      const output = { times: [], values: [], breaks: [], timestamps: [] };
-      let previous = -1, interrupted = false;
-      timestamps.forEach((time, index) => {
-        const value = input.values[index];
-        if (!Number.isSafeInteger(time) || time < 0 || time > now || time < previous || !Number.isSafeInteger(value) || value < 0) {
-          excludedSamples++;
-          interrupted = true;
-          return;
-        }
-        output.times.push(time);
-        output.values.push(value);
-        output.breaks.push(interrupted || !!input.breaks[index]);
-        output.timestamps.push(time);
-        earliest = Math.min(earliest, time);
-        acceptedLatest = Math.max(acceptedLatest, time);
-        previous = time;
-        interrupted = false;
-      });
-      return output;
+    const accepted = prepared.map((recording) => {
+      const result = acceptedRecording(recording, now), times = result.series.timestamps;
+      excludedSamples += result.excludedSamples;
+      if (times.length) {
+        earliest = Math.min(earliest, times[0]);
+        acceptedLatest = Math.max(acceptedLatest, times.at(-1));
+      }
+      return result.series;
     });
     const originAt = options.originAt === void 0 ? Math.max(0, windowMs === Infinity ? earliest === Infinity ? now : earliest : now - windowMs) : options.originAt;
     if (!Number.isSafeInteger(originAt) || originAt < 0 || originAt > now) throw new Error("Invalid live comparison origin.");
     const axisEnd = windowMs === Infinity && earliest !== Infinity ? acceptedLatest : now;
-    const series = accepted.map((output) => {
-      output.times = output.times.map((time) => time - originAt);
-      const first = Math.max(0, analysisSampleIndex(output.times, 0));
-      for (const key of ["times", "values", "breaks", "timestamps"]) output[key] = output[key].slice(first);
-      return output;
-    });
+    const series = accepted.map((output, index) => projectRecording(prepared[index], output, originAt));
     return { series, labels: archives.map((archive) => archive.room), originAt, axisMs: Math.max(1e3, axisEnd - originAt), excludedSamples };
   }
 
@@ -9611,6 +9820,7 @@ underlying system, so should run in the browser, Node, or Plask.
     toolNode(root, "p", "The chart uses actual dates and clock times, including midnight crossings. Gaps stay gaps and lines end at their last accepted sample. A stale source may be suspended or closed; its old counts are never treated as a fresh scan. Keeping sessions in Library remains a separate choice.", "tools-muted");
     let disposed = false, refreshing = false, view = null, observer = null, detach = null, detachDismissals = null, resetRange = false;
     let clearableSources = [];
+    let drawnData = null, drawnStyle = "";
     let rows = /* @__PURE__ */ new Map(), currentGroups = /* @__PURE__ */ new Map(), reportData = [], topology = "", plotSignature = "", notice = "", userNotice = "";
     function age(time, at) {
       if (!Number.isFinite(time)) return "No sample";
@@ -9643,6 +9853,8 @@ underlying system, so should run in the browser, Node, or Plask.
         observer = null;
       }
       chartHost.replaceChildren();
+      drawnData = null;
+      drawnStyle = "";
     }
     function choose(source, checked) {
       if (!source) return;
@@ -9801,8 +10013,10 @@ underlying system, so should run in the browser, Node, or Plask.
           return { live, primary: live && source.room === currentRoom };
         })
       };
-      if (view) view.update(data.series, data.axisMs, ANALYSIS_METRICS[getMetric()], "live", config);
-      else {
+      const style = JSON.stringify([getMetric(), config.colorIndices, config.rankTimes, config.seriesStyles]);
+      const sameData = drawnData && drawnData.originAt === data.originAt && drawnData.axisMs === data.axisMs && drawnData.series.length === data.series.length && data.series.every((source, index) => source === drawnData.series[index]);
+      if (view && (force || !sameData || drawnStyle !== style)) view.update(data.series, data.axisMs, ANALYSIS_METRICS[getMetric()], "live", config);
+      else if (!view) {
         view = renderAnalysisChart(
           chartHost,
           data.series,
@@ -9818,6 +10032,8 @@ underlying system, so should run in the browser, Node, or Plask.
           observer.observe(view.canvas);
         }
       }
+      drawnData = data;
+      drawnStyle = style;
       if (resetRange) {
         view.resetRange();
         resetRange = false;
@@ -9962,6 +10178,40 @@ underlying system, so should run in the browser, Node, or Plask.
   function timestamp2(value) {
     return Number.isSafeInteger(value) && value >= 0 && value <= 864e13;
   }
+  var sampleIndexes = /* @__PURE__ */ new WeakMap();
+  function sampleIndex(times) {
+    var _a, _b, _c;
+    const cached = Object.isFrozen(times) && sampleIndexes.get(times);
+    if (cached) return cached;
+    let ordered = true, previous = -1;
+    for (const time of times) {
+      if (!timestamp2(time) || time < previous) {
+        ordered = false;
+        break;
+      }
+      previous = time;
+    }
+    if (ordered) {
+      const result2 = { times, indices: null, firstAt: (_a = times[0]) != null ? _a : 0 };
+      if (Object.isFrozen(times)) sampleIndexes.set(times, result2);
+      return result2;
+    }
+    const samples = times.flatMap((time, index) => timestamp2(time) ? [{ time, index }] : []);
+    const firstAt = (_c = (_b = samples[0]) == null ? void 0 : _b.time) != null ? _c : 0;
+    samples.sort((a, b) => a.time - b.time || a.index - b.index);
+    const result = { times: samples.map((sample) => sample.time), indices: samples.map((sample) => sample.index), firstAt };
+    if (Object.isFrozen(times)) sampleIndexes.set(times, result);
+    return result;
+  }
+  function sampleBoundary(times, at, after) {
+    let lo = 0, hi = times.length;
+    while (lo < hi) {
+      const mid = lo + hi >>> 1;
+      if (times[mid] < at || after && times[mid] === at) lo = mid + 1;
+      else hi = mid;
+    }
+    return lo;
+  }
   function buildRecentComparisonStyles(entries, sources, currentRoom = "") {
     if (!Array.isArray(entries)) throw new Error("Invalid recent comparison style input.");
     const winners = /* @__PURE__ */ new Map(), primaryRoom = typeof currentRoom === "string" ? currentRoom.toLowerCase() : "";
@@ -9979,24 +10229,17 @@ underlying system, so should run in the browser, Node, or Plask.
     });
   }
   function selectRecentComparisonEntries(entries, now, windowMs = RECENT_COMPARISON_MS) {
-    var _a;
+    var _a, _b, _c;
     if (!Array.isArray(entries) || !timestamp2(now)) throw new Error("Invalid recent comparison input.");
     const rangeMs = windowMs === Infinity || Number.isSafeInteger(windowMs) && windowMs > 0 && windowMs <= RECENT_COMPARISON_MS ? windowMs : RECENT_COMPARISON_MS;
     const cutoffAt = Math.max(0, now - rangeMs), selected = [];
     for (const [index, entry] of entries.entries()) {
       const archive = entry == null ? void 0 : entry.archive, session = archive == null ? void 0 : archive.session, times = (_a = session == null ? void 0 : session.history) == null ? void 0 : _a.timestamps;
       if (!Array.isArray(times) || typeof archive.room !== "string") continue;
-      let sampleCount = 0, latestAt = -1, latestIndex = -1;
-      times.forEach((time, sampleIndex) => {
-        if (!timestamp2(time) || time < cutoffAt || time > now) return;
-        sampleCount++;
-        if (time >= latestAt) {
-          latestAt = time;
-          latestIndex = sampleIndex;
-        }
-      });
+      const samples = sampleIndex(times), first = sampleBoundary(samples.times, cutoffAt, false), end = sampleBoundary(samples.times, now, true);
+      const sampleCount = end - first;
       if (!sampleCount) continue;
-      const firstAt = times.find(timestamp2);
+      const latestAt = samples.times[end - 1], latestIndex = (_c = (_b = samples.indices) == null ? void 0 : _b[end - 1]) != null ? _c : end - 1, firstAt = samples.firstAt;
       const startAt = timestamp2(session.sessionStartedAt) ? session.sessionStartedAt : firstAt;
       selected.push({
         entry,
@@ -10011,8 +10254,8 @@ underlying system, so should run in the browser, Node, or Plask.
     selected.sort((a, b) => b.startAt - a.startAt || b.latestAt - a.latestAt || a.room.localeCompare(b.room) || a.sourceId.localeCompare(b.sourceId));
     return {
       entries: selected.map((item) => item.entry),
-      metadata: selected.map((_b) => {
-        var _c = _b, { entry } = _c, item = __objRest(_c, ["entry"]);
+      metadata: selected.map((_d) => {
+        var _e = _d, { entry } = _e, item = __objRest(_e, ["entry"]);
         return item;
       }),
       cutoffAt,
@@ -10071,7 +10314,7 @@ underlying system, so should run in the browser, Node, or Plask.
   function renderRecentComparison(parent, { readEntries, getMetric, metricControl, currentRoom = "", readSources = readLiveModelSources, state = createRecentComparisonState() }) {
     const root = toolNode(parent, "section");
     root.id = "tools-recent-comparison";
-    toolNode(root, "h3", "Saved timeline · all models");
+    toolNode(root, "h3", "Last 24h · all models");
     toolNode(root, "p", "All saved models with samples in the selected range. Library filters do not apply.", "tools-muted");
     const controls = toolNode(root, "div", void 0, "tools-actions");
     const freeze = toolButton(controls, "", () => {
@@ -10085,6 +10328,7 @@ underlying system, so should run in the browser, Node, or Plask.
     const rangeLabel = toolNode(controls, "label", "Range "), range = toolNode(rangeLabel, "select");
     range.id = "tools-recent-range";
     for (const { ms, label } of CHART_RANGES) {
+      if (ms > RECENT_COMPARISON_MS) continue;
       const option = toolNode(range, "option", label);
       option.value = String(ms);
     }
@@ -10124,7 +10368,7 @@ underlying system, so should run in the browser, Node, or Plask.
     }, "tools-recent-next");
     toolNode(root, "p", "Pink marks this room’s ongoing session. Paused sessions and temporary connection or retry waits still count as ongoing tracking.", "tools-muted");
     let disposed = false, refreshing = false, view = null, observer = null, plotSignature = "", paintSignature = "", selectionSignature = "", selection = null;
-    let projection = null, projectionSignature = "";
+    let projection = null, projectionSignature = "", drawnData = null, drawnStyle = "";
     function rememberChart() {
       if (!view) return;
       state.chartState = view.capture();
@@ -10177,6 +10421,8 @@ underlying system, so should run in the browser, Node, or Plask.
         observer = null;
       }
       chartHost.replaceChildren();
+      drawnData = null;
+      drawnStyle = "";
     }
     function paintReports() {
       if (disposed || !selection) return;
@@ -10210,12 +10456,12 @@ underlying system, so should run in the browser, Node, or Plask.
       const resetRange = state.chartWindowMs !== state.windowMs;
       if (resetRange) {
         clearChart();
-        const axisMs = Number.isFinite(state.windowMs) ? Math.max(1e3, Math.min(at, state.windowMs)) : 1e3;
+        const axisMs = Math.max(1e3, Math.min(at, state.windowMs));
         if (state.chartState) state.chartState = __spreadProps(__spreadValues({}, state.chartState), {
           start: 0,
           end: axisMs,
           axisMs,
-          originAt: Number.isFinite(state.windowMs) ? Math.max(0, at - state.windowMs) : at,
+          originAt: Math.max(0, at - state.windowMs),
           cursor: 0,
           pinned: false,
           followingFull: true
@@ -10242,7 +10488,6 @@ underlying system, so should run in the browser, Node, or Plask.
           sourceIds: ids,
           rankTimes: selection.metadata.map((item) => item.startAt),
           allowAllHidden: true,
-          fitVisibleRange: state.windowMs === Infinity,
           seriesStyles: buildRecentComparisonStyles(selection.entries, state.liveSources, currentRoom)
         };
         state.liveSignature = JSON.stringify(config.seriesStyles);
@@ -10259,8 +10504,10 @@ underlying system, so should run in the browser, Node, or Plask.
           pinned: false,
           followingFull: true
         });
-        if (view) view.update(data.series, data.axisMs, ANALYSIS_METRICS[metric], "timeline", config);
-        else {
+        const style = JSON.stringify([metric, config.rankTimes, config.seriesStyles]);
+        const sameData = drawnData && drawnData.originAt === data.originAt && drawnData.axisMs === data.axisMs && drawnData.series.length === data.series.length && data.series.every((source, index) => source === drawnData.series[index]);
+        if (view && (force || resetRange || !sameData || drawnStyle !== style)) view.update(data.series, data.axisMs, ANALYSIS_METRICS[metric], "timeline", config);
+        else if (!view) {
           const labels = selection.metadata.map((item) => item.room + " · " + new Date(item.startAt).toLocaleString());
           view = renderAnalysisChart(chartHost, data.series, labels, data.axisMs, ANALYSIS_METRICS[metric], state.chartState, "timeline", config);
           if (window.ResizeObserver) {
@@ -10268,6 +10515,8 @@ underlying system, so should run in the browser, Node, or Plask.
             observer.observe(view.canvas);
           }
         }
+        drawnData = data;
+        drawnStyle = style;
         if (resetRange) view.resetRange();
         state.chartSources = selection.entries.map((entry, index) => ({ id: ids[index], entry }));
       } else if (!ids.length) {
@@ -10283,7 +10532,7 @@ underlying system, so should run in the browser, Node, or Plask.
       refreshButton.disabled = state.frozen;
       refreshButton.title = state.frozen ? "Resume comparison to read the latest saved Library sessions." : "Read all saved Library sessions again.";
       status.textContent = (state.frozen ? "Frozen" : "Following saved Library updates") + " · " + ids.length.toLocaleString() + " sessions · " + selection.roomCount.toLocaleString() + " models · " + selection.sampleCount.toLocaleString() + " accepted samples in window." + (state.notice ? " " + state.notice : "") + (state.liveNotice ? " " + state.liveNotice : "");
-      windowLabel.textContent = state.windowMs === Infinity ? "Full range · saved recordings through " + new Date(selection.now).toLocaleString() : "Window: " + new Date(selection.cutoffAt).toLocaleString() + " — " + new Date(selection.now).toLocaleString();
+      windowLabel.textContent = "Window: " + new Date(selection.cutoffAt).toLocaleString() + " — " + new Date(selection.now).toLocaleString();
       windowLabel.title = "Both endpoints are included. A recording qualifies by actual samples, including sessions that started earlier. Future samples, empty recordings and gaps without a sample in this window are excluded. No additional API requests or automatic saves.";
       empty.hidden = !!ids.length;
       empty.textContent = state.loaded ? "No saved Library session has an accepted sample in this date window." : "Saved Library sessions could not be read.";
@@ -10319,8 +10568,8 @@ underlying system, so should run in the browser, Node, or Plask.
           paint(force);
           return;
         }
-        const at = Date.now(), due = state.attemptedAt === null || at - state.attemptedAt >= READ_INTERVAL_MS || force;
-        let windowChanged = !state.displayAt || at - state.displayAt >= WINDOW_INTERVAL_MS || force;
+        const at = Date.now(), due = state.attemptedAt === null || at < state.attemptedAt || at - state.attemptedAt >= READ_INTERVAL_MS || force;
+        let windowChanged = !state.displayAt || at < state.displayAt || at - state.displayAt >= WINDOW_INTERVAL_MS || force;
         if (due) {
           state.attemptedAt = at;
           try {
@@ -10331,7 +10580,7 @@ underlying system, so should run in the browser, Node, or Plask.
             const inputSources = new Map(incoming.map((entry, index) => [String(entry.id || entry.lineage || index), sourceToken(entry)]));
             const changed = !state.loaded || inputSources.size !== state.inputSources.size || [...inputSources].some(([id, source]) => !sameSource(state.inputSources.get(id), source));
             if (changed || windowChanged) {
-              const result = selectRecentComparisonEntries(incoming, at, Infinity), snapshots = /* @__PURE__ */ new Map();
+              const result = selectRecentComparisonEntries(incoming, at), snapshots = /* @__PURE__ */ new Map();
               state.entries = result.entries.map((entry, index) => {
                 const id = result.metadata[index].sourceId, previous2 = state.snapshots.get(id);
                 const source = inputSources.get(id) || sourceToken(entry);
@@ -10771,7 +11020,7 @@ underlying system, so should run in the browser, Node, or Plask.
     compare.className = "tools-primary";
     button(buttons, "Summary", () => actions.summary(select.value), "tools-history-summary");
     button(buttons, "Replay", () => actions.replay(select.value), "tools-history-replay");
-    if (actions.recent) button(buttons, "Saved timeline · all models", actions.recent, "tools-history-last24h");
+    if (actions.recent) button(buttons, "Last 24h · all models", actions.recent, "tools-history-last24h");
     const comparisonHint = node(parent, "p", "", "tools-muted");
     comparisonHint.id = "tools-history-compare-hint";
     compare.setAttribute("aria-describedby", comparisonHint.id);
@@ -11318,6 +11567,68 @@ underlying system, so should run in the browser, Node, or Plask.
     }
   }
 
+  // src/saved-comparison-analysis.js
+  function immutableSamples(values) {
+    if (Object.isFrozen(values)) return values;
+    const copy = values.slice();
+    Object.freeze(copy);
+    return copy;
+  }
+  function elapsedChart(record) {
+    const { times, values, breaks, timestamps } = record.analysis.series;
+    Object.freeze(times);
+    if (record.metric === "room") Object.freeze(values);
+    return Object.freeze({ times, values: immutableSamples(values), breaks: immutableSamples(breaks), timestamps: immutableSamples(timestamps) });
+  }
+  function clockChart(elapsed) {
+    const clock2 = projectClockSeries(elapsed);
+    Object.freeze(clock2.navigation);
+    for (const segment of clock2.segments) for (const values of Object.values(segment)) Object.freeze(values);
+    return freezeRecordingData(__spreadProps(__spreadValues({}, elapsed), { clock: clock2 }));
+  }
+  function createSavedComparisonAnalysis() {
+    let recordings = /* @__PURE__ */ new Map();
+    return {
+      /** @param {AnalysisArchive[]} archives @param {{metric:string, threshold:number, sharedLength:boolean, axisMode:'elapsed'|'clock', includeChart:boolean}} options */
+      prepare(archives, { metric, threshold, sharedLength, axisMode, includeChart }) {
+        const next = /* @__PURE__ */ new Map();
+        const selected = archives.map((archive) => {
+          let record = next.get(archive) || recordings.get(archive);
+          if ((record == null ? void 0 : record.metric) !== metric) record = {
+            metric,
+            analysis: createRecordingAnalysis(archive, metric),
+            clockDuration: record == null ? void 0 : record.clockDuration,
+            elapsed: null,
+            clock: null
+          };
+          next.set(archive, record);
+          return record;
+        });
+        const clock2 = axisMode === "clock";
+        const statisticsLabels = archives.map((_, index) => comparisonLabel(index));
+        const unavailable = [];
+        if (clock2) selected.forEach((record, index) => {
+          var _a;
+          (_a = record.clockDuration) != null ? _a : record.clockDuration = clockSessionDuration(archives[index]);
+          if (record.clockDuration > CLOCK_DAY_MS) unavailable.push(statisticsLabels[index]);
+        });
+        const { summaries, axisMs } = compareRecordingAnalyses(selected.map((record) => record.analysis), threshold, !clock2 && sharedLength);
+        const series = includeChart && !unavailable.length ? selected.map((record) => {
+          var _a, _b;
+          (_a = record.elapsed) != null ? _a : record.elapsed = elapsedChart(record);
+          if (!clock2) return record.elapsed;
+          (_b = record.clock) != null ? _b : record.clock = clockChart(record.elapsed);
+          return record.clock;
+        }) : null;
+        recordings = next;
+        return { summaries, statisticsLabels, unavailable, series, axisMs: clock2 ? CLOCK_DAY_MS : axisMs };
+      },
+      clear() {
+        recordings.clear();
+      }
+    };
+  }
+
   // src/session-tools.js
   var noteDrafts = createLibraryDrafts();
   var draftUnloadAttached = false;
@@ -11383,6 +11694,7 @@ underlying system, so should run in the browser, Node, or Plask.
     const pickerOpen = { summary: false, compare: true };
     let analysisView = null, analysisOutput = null, analysisSources = null, analysisReports = null;
     const analysisStates = /* @__PURE__ */ new Map();
+    const savedComparison = createSavedComparisonAnalysis();
     let libraryRoom = null, chartDraw = null, analysisPreferenceError = savedAnalysis.error;
     let observedSource = null, observedSignature = "";
     let refreshCapacity = null, capacityCheckpoint = "";
@@ -11640,7 +11952,8 @@ underlying system, so should run in the browser, Node, or Plask.
             readLibrary();
           }
         }
-        const items = tab === "history" ? followedEntries() : sourceOptions().filter((item) => (tab === "summary" ? [selectedA] : [selectedA, selectedB, ...selectedExtra]).includes(item.id));
+        const selected = new Set(tab === "summary" ? [selectedA] : [selectedA, selectedB, ...selectedExtra]);
+        const items = tab === "history" ? followedEntries() : sourceOptions().filter((item) => selected.has(item.id));
         candidates = items.filter((item) => !(item.id === "current" && currentArchiveIsReplay) && item.archive.room.toLowerCase() === context.room.toLowerCase() && item.archive.session.sessionStartedAt === runtime.sessionStartedAt && (tab !== "history" || libraryRoom === context.room.toLowerCase()));
         if (!candidates.length) reason = "Choose this favorite model’s current live session to follow new scans.";
         if (candidates.length && follower.enabled) {
@@ -11866,7 +12179,7 @@ underlying system, so should run in the browser, Node, or Plask.
       if (!replay) {
         const comparisons = node(card, "div", void 0, "tools-actions");
         button(comparisons, "Compare all live sessions", openLiveComparison, "tools-compare-live").title = "Compare models being tracked in your open TierScope tabs and this Library.";
-        button(comparisons, "Compare saved timeline", openRecentComparison, "tools-compare-last24h").title = "Compare all models with saved samples in the last 24 hours.";
+        button(comparisons, "Compare last 24h sessions", openRecentComparison, "tools-compare-last24h").title = "Compare all models with saved samples in the last 24 hours.";
         backgroundComparisonControls(card, true);
       }
       if (replay) {
@@ -12219,7 +12532,7 @@ underlying system, so should run in the browser, Node, or Plask.
       }
       const actions = node(content, "div", void 0, "tools-actions tools-library-management");
       actions.id = "tools-library-management";
-      button(actions, "Compare saved timeline · all models", openRecentComparison, "tools-last24h");
+      button(actions, "Compare last 24h · all models", openRecentComparison, "tools-last24h");
       button(actions, "Open saved file…", () => chooseFile(runtime.SESSION_FILE_MAX_BYTES, (value) => {
         openSessionReplay(validateSessionFile(value));
         observedSignature = "";
@@ -12663,12 +12976,8 @@ underlying system, so should run in the browser, Node, or Plask.
         return id === "live" || ((_b = (_a = followers[tab]) == null ? void 0 : _a.get(id)) == null ? void 0 : _b.archive) === archive;
       });
     }
-    function chart(archives, labels, endMs, ids) {
+    function chart(archives, labels, endMs, ids, series) {
       const axisMode = tab === "compare" ? compareAxis : "elapsed";
-      const series = archives.map((archive) => {
-        const source = __spreadProps(__spreadValues({}, analysisSeries(archive, metric)), { timestamps: archive.session.history.timestamps });
-        return axisMode === "clock" ? __spreadProps(__spreadValues({}, source), { clock: projectClockSeries(source) }) : source;
-      });
       const liveIndex = currentAnalysisIndex(archives, ids);
       const config = {
         rankTimes: archives.map((archive) => archive.session.sessionStartedAt),
@@ -12699,7 +13008,7 @@ underlying system, so should run in the browser, Node, or Plask.
         const mode = node(content, "div", void 0, "tools-actions tools-comparison-mode");
         mode.setAttribute("role", "group");
         mode.setAttribute("aria-label", "Comparison source");
-        for (const [value, title] of [["saved", "Saved sessions"], ["live", "Live models"], ["recent", "Saved timeline"]]) {
+        for (const [value, title] of [["saved", "Saved sessions"], ["live", "Live models"], ["recent", "Last 24h"]]) {
           const control = button(mode, title, () => {
             if (value === "saved") openSavedComparison();
             else {
@@ -12745,8 +13054,8 @@ underlying system, so should run in the browser, Node, or Plask.
       refreshAnalysis();
     }
     function refreshAnalysis(redrawChart = true, liveUpdate = false) {
-      const comparing = tab === "compare", options2 = sourceOptions();
       if (!analysisOutput) return;
+      const comparing = tab === "compare", options2 = sourceOptions();
       const { overview, controls, results } = analysisReports;
       syncComparisonAxis();
       overview.replaceChildren();
@@ -12766,15 +13075,17 @@ underlying system, so should run in the browser, Node, or Plask.
           node(overview, "p", "Choose a different session in each comparison slot.");
           return;
         }
-        const ids = [.../* @__PURE__ */ new Set([selectedA, selectedB, ...selectedExtra])], recordings = ids.map((id) => optionById.get(id)).filter((item) => !!item);
-        const archives = recordings.map((item) => item.archive), clock2 = compareAxis === "clock";
-        const result = compareRecordingSet(archives, metric, threshold, !clock2 && sharedLength);
-        const tooLong = clock2 ? archives.flatMap((archive, index) => clockSessionDuration(archive) > CLOCK_DAY_MS ? [comparisonLabel(index)] : []) : [];
-        if (tooLong.length) {
+        const ids = [selectedA, selectedB, ...selectedExtra], recordings = ids.map((id) => optionById.get(id));
+        const archives = recordings.map((item) => item.archive);
+        const { summaries, statisticsLabels, unavailable, series, axisMs } = savedComparison.prepare(
+          archives,
+          { metric, threshold, sharedLength, axisMode: compareAxis, includeChart: redrawChart }
+        );
+        if (unavailable.length) {
           clearAnalysisChart();
-          node(overview, "p", "24h chart unavailable: session" + (tooLong.length > 1 ? "s " : " ") + tooLong.join(", ") + " exceed" + (tooLong.length === 1 ? "s" : "") + " 24 hours. Choose Elapsed time or select shorter sessions.", "tools-muted");
-        } else if (redrawChart) chart(archives, recordings.map((item) => item.title), clock2 ? CLOCK_DAY_MS : result.axisMs, ids);
-        summaryTable(result.summaries, recordings.map((item, index) => comparisonLabel(index)), true, results);
+          node(overview, "p", "24h chart unavailable: session" + (unavailable.length > 1 ? "s " : " ") + unavailable.join(", ") + " exceed" + (unavailable.length === 1 ? "s" : "") + " 24 hours. Choose Elapsed time or select shorter sessions.", "tools-muted");
+        } else if (series) chart(archives, recordings.map((item) => item.title), axisMs, ids, series);
+        summaryTable(summaries, statisticsLabels, true, results);
       } else {
         const summary = summarizeSession(a.archive, metric, threshold);
         const continuing = liveUpdate && (summaryThresholdSource == null ? void 0 : summaryThresholdSource.id) === a.id && summaryThresholdSource.metric === metric;
@@ -12792,7 +13103,13 @@ underlying system, so should run in the browser, Node, or Plask.
           }
         }
         dialog.querySelector("#tools-average-thresholds").disabled = summary.mean === null;
-        if (redrawChart) chart([a.archive], [a.title], summary.spanMs, [a.id]);
+        if (redrawChart) chart(
+          [a.archive],
+          [a.title],
+          summary.spanMs,
+          [a.id],
+          [__spreadProps(__spreadValues({}, analysisSeries(a.archive, metric)), { timestamps: a.archive.session.history.timestamps })]
+        );
         audienceOverview(a.archive, overview);
         thresholdTable(a.archive, results);
         node(results, "h3", ANALYSIS_METRICS[metric] + " — details");
@@ -12947,6 +13264,7 @@ underlying system, so should run in the browser, Node, or Plask.
         chartDispose = null;
       }
       analysisStates.clear();
+      savedComparison.clear();
       analysisView = null;
       analysisSources = null;
       analysisOutput = null;
@@ -13032,7 +13350,7 @@ underlying system, so should run in the browser, Node, or Plask.
           sourceWarning = [...counts.keys()].some((name) => !["paused", "waiting"].includes(name));
         }
         return {
-          label: { saved: "Saved sessions", live: "Live models", recent: "Saved timeline" }[compareMode] + " · " + ANALYSIS_METRICS[metric],
+          label: { saved: "Saved sessions", live: "Live models", recent: "Last 24h" }[compareMode] + " · " + ANALYSIS_METRICS[metric],
           status,
           warning: sourceWarning || (compareMode === "recent" ? !!(recentState.notice || recentState.liveNotice) : /unavailable|stale|pending|failed/i.test(status))
         };
@@ -13174,7 +13492,15 @@ underlying system, so should run in the browser, Node, or Plask.
     restoreScheduledInterval(getEffectiveScanIntervalSeconds());
     restoreTrendPreferences(data.trendComparisonMode, data.autoTrendEscalation);
   }
-  function saveSession(model, flushLibrary = false) {
+  function refreshSaveFeedback() {
+    try {
+      updateAcquisitionStatus();
+      refreshPanelOptions();
+    } catch (error) {
+      log("Save feedback unavailable: " + error.message);
+    }
+  }
+  function saveSession(model, flushLibrary = false, deferLibrary = false) {
     if (!model || model === "unknown") return;
     try {
       var savedAt = null;
@@ -13227,14 +13553,9 @@ underlying system, so should run in the browser, Node, or Plask.
       log("Failed to save session: " + e);
       return { status: "failed", error: e.message || String(e) };
     } finally {
-      keepFavoriteSession(model, flushLibrary);
+      keepFavoriteSession(model, flushLibrary, deferLibrary ? refreshSaveFeedback : null);
       publishLiveModelSource((result == null ? void 0 : result.status) === "saved" ? savedAt : null);
-      try {
-        updateAcquisitionStatus();
-        refreshPanelOptions();
-      } catch (error) {
-        log("Save feedback unavailable: " + error.message);
-      }
+      refreshSaveFeedback();
     }
   }
   function loadSession(model) {
@@ -14167,7 +14488,7 @@ underlying system, so should run in the browser, Node, or Plask.
       }
       if (!isAcquisitionCurrent(context)) return;
       try {
-        saveSession(context.room);
+        saveSession(context.room, false, true);
       } catch (error) {
         log("Could not save accepted sample: " + error.message);
       }
@@ -14676,7 +14997,7 @@ underlying system, so should run in the browser, Node, or Plask.
 
   // src/bootstrap.js
   function initializeRuntime() {
-    runtime.TIERSCOPE_VERSION = "3.33.1";
+    runtime.TIERSCOPE_VERSION = "3.34.0";
     runtime.API_TIMEOUT_MS = 1e4;
     runtime.DEFAULT_API_INTERVAL_SECONDS = 60;
     runtime.DOM_FALLBACK_INTERVAL_SECONDS = 60;

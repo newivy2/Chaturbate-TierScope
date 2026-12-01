@@ -14,13 +14,13 @@ Favorite models use their existing automatic-keeping consent and minimum recorde
 
 This is an experimental API-only feature. Chaturbate may refuse a room's data when its page is not open, or when access is restricted. TierScope reports access failures in the tracking list. Rooms request data through the authenticated room-list API. Access to a room can depend on your account and the site’s restrictions.
 
-Current Live Session shortcuts include **Compare with previous**, **Compare all live sessions**, **Compare saved timeline**, and **Compare without watching**. Live models starts at **Full range**. Saved timeline starts at **24 hours**.
+Current Live Session shortcuts include **Compare with previous**, **Compare all live sessions**, **Compare last 24h sessions**, and **Compare without watching**. Live models starts at **Full range**. Last 24h starts at **24 hours**.
 
-The main panel, Live comparison and saved-model comparison share **15 minutes**, **1 hour**, **4 hours**, **12 hours**, **24 hours** and **Full range**, in that order. Existing 30-minute and 2-hour panel preferences or backups migrate to 1 hour and 4 hours respectively.
+The main panel, Live models and Last 24h share **15 minutes**, **1 hour**, **4 hours**, **12 hours** and **24 hours**, in that order. The main panel and Live models also offer **Full range**. Existing 30-minute and 2-hour panel preferences or backups migrate to 1 hour and 4 hours respectively.
 
 In Live comparison, **Full range** fits the first and last accepted samples of visible, selected recordings. Hidden lines do not reserve empty space, and paused or stopped sessions do not add an empty tail to the current time. Adding/removing selections or hiding/showing a line refits this full view. Range presets preserve the model selections and hidden lines. Ordinary sample updates preserve manual zoom; **Full range** restores the fitted view.
 
-In saved-model comparison, Full range includes saved recordings older than 24 hours and fits visible sample endpoints. Frozen views can expand to any preset without rereading the Library. Hidden sessions stay hidden when omitted by a short preset and restored by a wider one.
+Last 24h includes saved recordings with samples in the selected window. Frozen views can expand through 24 hours without rereading the Library. Hidden sessions stay hidden when omitted by a short preset and restored by a wider one.
 
 The newest **30 sessions by start time** keep their colors, with historical lines fading progressively. Historical lines ranked **31** and older form a faint gray background. Ongoing TierScope sessions stay colored, solid and opaque at any age, including paused sessions and temporary connection or retry waits. Other saved, stopped and stale sessions use dashed lines. Reordering and hiding lines preserve their age rank when start times differ. Range changes preserve checked and unchecked sessions.
 

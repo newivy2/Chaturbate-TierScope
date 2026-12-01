@@ -20,9 +20,18 @@ export function analysisSeries(archive, metric) {
 // duplicate/backward timestamps, and time after the last sample carry no weight.
 /** @param {AnalysisArchive} archive @param {string} metric @param {number} threshold @param {number} limitMs */
 export function summarizeSession(archive, metric = 'room', threshold = 100, limitMs = Infinity) {
+    validateSummaryRange(threshold, limitMs);
+    const series = analysisSeries(archive, metric);
+    return summarizeAnalysisSeries(archive, metric, series, threshold, Math.min(series.times.at(-1) || 0, limitMs));
+}
+
+/** @param {number} threshold @param {number} limitMs */
+function validateSummaryRange(threshold, limitMs) {
     if (!Number.isFinite(threshold) || threshold < 0 || !(limitMs >= 0)) throw new Error('Invalid summary range or threshold.');
-    const { times, values, breaks } = analysisSeries(archive, metric);
-    const end = Math.min(times.length ? times[times.length - 1] : 0, limitMs);
+}
+
+/** @param {AnalysisArchive} archive @param {string} metric @param {ReturnType<typeof analysisSeries>} series @param {number} threshold @param {number} end */
+function summarizeAnalysisSeries(archive, metric, {times, values, breaks}, threshold, end) {
     let coveredMs = 0, weighted = 0, registeredWeight = 0, tokenWeight = 0, atOrAboveMs = 0, peak = 0, samples = 0;
     /** @type {number|null} */
     let peakTime = null;
@@ -87,12 +96,8 @@ export function summarizeThresholds(archive, metric, thresholds) {
 
 /** @param {AnalysisArchive} a @param {AnalysisArchive} b @param {string} metric @param {number} threshold @param {boolean} sharedLength */
 export function compareSessions(a, b, metric = 'room', threshold = 100, sharedLength = true) {
-    const sa = analysisSeries(a, metric), sb = analysisSeries(b, metric);
-    const spanA = sa.times.length ? sa.times[sa.times.length - 1] : 0;
-    const spanB = sb.times.length ? sb.times[sb.times.length - 1] : 0;
-    const limitMs = sharedLength ? Math.min(spanA, spanB) : Infinity;
-    return { a: summarizeSession(a, metric, threshold, limitMs), b: summarizeSession(b, metric, threshold, limitMs),
-        limitMs, axisMs: sharedLength ? limitMs : Math.max(spanA, spanB) };
+    const {summaries, limitMs, axisMs} = compareRecordingSet([a, b], metric, threshold, sharedLength);
+    return {a: summaries[0], b: summaries[1], limitMs, axisMs};
 }
 
 // Storage capacity bounds available recordings; comparison adds no separate cap.
@@ -104,11 +109,31 @@ export function comparisonRecordingLimit(archives) {
 }
 /** @param {AnalysisArchive[]} archives @param {string} metric @param {number} threshold @param {boolean} sharedLength */
 export function compareRecordingSet(archives, metric = 'room', threshold = 100, sharedLength = true) {
-    if (!archives.length) throw new Error('Choose at least one session to compare.');
-    const spans = archives.map(archive => analysisSeries(archive, metric).times.at(-1) || 0);
+    return compareRecordingAnalyses(archives.map(archive => createRecordingAnalysis(archive, metric)), threshold, sharedLength);
+}
+
+/** @param {AnalysisArchive} archive @param {string} metric */
+export function createRecordingAnalysis(archive, metric) {
+    const series = {...analysisSeries(archive, metric), timestamps: archive.session.history.timestamps};
+    const spanMs = series.times.at(-1) || 0;
+    /** @type {{end:number, threshold:number, value:ReturnType<typeof summarizeAnalysisSeries>} | null} */
+    let summary = null;
+    return {series, spanMs, summarize(/** @type {number} */ threshold, /** @type {number} */ limitMs) {
+        validateSummaryRange(threshold, limitMs);
+        const end = Math.min(spanMs, limitMs);
+        if (!summary || summary.end !== end || summary.threshold !== threshold) {
+            summary = {end, threshold, value: summarizeAnalysisSeries(archive, metric, series, threshold, end)};
+        }
+        return summary.value;
+    }};
+}
+
+/** @param {ReturnType<typeof createRecordingAnalysis>[]} analyses @param {number} threshold @param {boolean} sharedLength */
+export function compareRecordingAnalyses(analyses, threshold, sharedLength) {
+    if (!analyses.length) throw new Error('Choose at least one session to compare.');
     let minimum = Infinity, maximum = 0;
-    for (const span of spans) { minimum = Math.min(minimum, span); maximum = Math.max(maximum, span); }
+    for (const {spanMs} of analyses) { minimum = Math.min(minimum, spanMs); maximum = Math.max(maximum, spanMs); }
     const limitMs = sharedLength ? minimum : Infinity;
-    return {summaries: archives.map(archive => summarizeSession(archive, metric, threshold, limitMs)),
+    return {summaries: analyses.map(analysis => analysis.summarize(threshold, limitMs)),
         axisMs: sharedLength ? limitMs : maximum, limitMs};
 }

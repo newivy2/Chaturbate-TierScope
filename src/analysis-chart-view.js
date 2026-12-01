@@ -17,7 +17,47 @@ export function renderAnalysisChart(parent, series, labels, axisMs, metricLabel,
         if (hidden.size === series.length && !config.allowAllHidden) hidden.delete(0);
         fitWindow(savedState.axisMs, datedAxis() ? (savedState.originAt || 0) - (config.originAt || 0) : 0);
     }
-    let plotCache = null;
+    let plotCache = new WeakMap(), boundsCache = new WeakMap();
+    const immutableClocks = new WeakMap();
+    const immutableSeries = source => Object.isFrozen(source) &&
+        ['times', 'values', 'breaks', 'timestamps'].every(key => Array.isArray(source[key]) && Object.isFrozen(source[key]));
+    function immutableClock(clock) {
+        if (immutableClocks.has(clock)) return true;
+        if (!clock || !Object.isFrozen(clock) || !Object.isFrozen(clock.segments) || !clock.segments.every(immutableSeries)) return false;
+        immutableClocks.set(clock, true); return true;
+    }
+    function seriesPlot(source, plotWidth) {
+        const clockMode = axisMode === 'clock', clock = clockMode ? source.clock : null;
+        const cacheable = immutableSeries(source) && (!clockMode || immutableClock(clock));
+        const cached = cacheable ? plotCache.get(source) : null;
+        if (cached && cached.start === start && cached.end === end && cached.width === plotWidth && cached.clock === clock) return cached.plot;
+        const plot = clockMode ? buildClockPlot(clock, start, end, plotWidth) : buildAnalysisPlot(source, start, end, plotWidth);
+        if (cacheable) plotCache.set(source, {start, end, width: plotWidth, clock, plot});
+        return plot;
+    }
+    function visibleWindow() {
+        if (!series.every(immutableSeries)) return visibleAnalysisWindow(series, hidden, axisMs);
+        if (!Number.isFinite(axisMs) || axisMs < 0) throw new Error('Invalid chart range.');
+        let first = Infinity, last = -Infinity;
+        series.forEach((source, index) => {
+            if (hidden.has(index)) return;
+            let times = boundsCache.get(source);
+            if (!times) {
+                times = source.times.filter((time, sample) => Number.isFinite(time) && time >= 0 &&
+                    Number.isSafeInteger(source.values[sample]) && source.values[sample] >= 0);
+                // General callers can supply unsorted series. Cache only the
+                // eligible endpoints, preserving the existing fitting rules.
+                if (times.some((time, sample) => sample && time < times[sample - 1])) times.sort((a, b) => a - b);
+                boundsCache.set(source, times);
+            }
+            const endIndex = analysisSampleIndex(times, axisMs);
+            if (endIndex >= 0) {first = Math.min(first, times[0]); last = Math.max(last, times[endIndex]);}
+        });
+        if (first === Infinity) return [0, axisMs];
+        const width = Math.min(axisMs, Math.max(1000, last - first));
+        const left = Math.max(0, Math.min(axisMs - width, first - (width - (last - first)) / 2));
+        return [left, left + width];
+    }
     const number = value => value.toLocaleString(undefined, {maximumFractionDigits: 2});
     const elapsed = ms => number(ms / 60000) + 'm';
     const clock = ms => {
@@ -38,7 +78,7 @@ export function renderAnalysisChart(parent, series, labels, axisMs, metricLabel,
     const zoomOut = button(controls, 'Zoom −', () => zoom(2), 'tools-chart-zoom-out');
     const panLeft = button(controls, '‹', () => pan(-1), 'tools-chart-pan-left'); panLeft.setAttribute('aria-label', 'Pan earlier');
     const panRight = button(controls, '›', () => pan(1), 'tools-chart-pan-right'); panRight.setAttribute('aria-label', 'Pan later');
-    button(controls, 'Full range', resetRange, 'tools-chart-reset');
+    button(controls, axisMode === 'timeline' ? 'Reset zoom' : 'Full range', resetRange, 'tools-chart-reset');
     const pin = button(controls, 'Pin cursor', () => { pinned = !pinned; inspect(); }, 'tools-chart-pin');
     const legend = node(parent, 'div', undefined, 'tools-chart-legend');
     // Original session dates own saved-session styling even when a rolling
@@ -192,11 +232,7 @@ export function renderAnalysisChart(parent, series, labels, axisMs, metricLabel,
         const ctx = bitmap.getContext('2d'); ctx.scale(ratio, ratio);
         const style = window.getComputedStyle(parent), isDark = parent.closest('[data-theme]')?.dataset.theme !== 'bright';
         legendDark = isDark; legendBackground = style.getPropertyValue('--panel-muted').trim();
-        if (!plotCache || plotCache.series !== series || plotCache.start !== start || plotCache.end !== end || plotCache.width !== right - left) {
-            plotCache = {series, start, end, width: right - left, plots: new Array(series.length)};
-        }
-        const plots = series.map((s, j) => hidden.has(j) ? null :
-            (plotCache.plots[j] ||= axisMode === 'clock' ? buildClockPlot(s.clock, start, end, right - left) : buildAnalysisPlot(s, start, end, right - left)));
+        const plots = series.map((source, index) => hidden.has(index) ? null : seriesPlot(source, right - left));
         let maximum = 1;
         for (const plot of plots) if (plot) maximum = Math.max(maximum, plot.maximum);
         ctx.strokeStyle = style.getPropertyValue('--panel-divider').trim(); ctx.fillStyle = style.getPropertyValue('--panel-muted').trim(); ctx.font = '10px Arial';
@@ -300,7 +336,7 @@ export function renderAnalysisChart(parent, series, labels, axisMs, metricLabel,
         cursor = Math.max(start, Math.min(end, cursor + originShift));
     }
     function fitFullRange() {
-        [start, end] = config.fitVisibleRange ? visibleAnalysisWindow(series, hidden, axisMs) : [0, axisMs];
+        [start, end] = config.fitVisibleRange ? visibleWindow() : [0, axisMs];
         cursor = Math.max(start, Math.min(end, cursor));
     }
     function resetRange() {followingFull = true; fitFullRange(); draw();}
@@ -324,6 +360,6 @@ export function renderAnalysisChart(parent, series, labels, axisMs, metricLabel,
             canvas.setAttribute('aria-label', chartLabel());
             draw();
         },
-        dispose() { disposed = true; drag = null; plotCache = null; bitmap.width = bitmap.height = backgroundBitmap.width = backgroundBitmap.height = 0; }
+        dispose() { disposed = true; drag = null; plotCache = new WeakMap(); boundsCache = new WeakMap(); bitmap.width = bitmap.height = backgroundBitmap.width = backgroundBitmap.height = 0; }
     };
 }

@@ -91,7 +91,7 @@ const source=instrument(prepareSource(fs.readFileSync(path.join(__dirname,'../ti
   const savedBefore=await page.evaluate(()=>ViewerTracker.__expanded.saved()),liveBefore=await page.evaluate(()=>ViewerTracker.__expanded.state());
   await page.click('#btn-control-library');
   assert.equal(await page.locator('#tools-compare-live').textContent(),'Compare all live sessions');
-  assert.equal(await page.locator('#tools-compare-last24h').textContent(),'Compare saved timeline');
+  assert.equal(await page.locator('#tools-compare-last24h').textContent(),'Compare last 24h sessions');
   await page.screenshot({path:'/tmp/tierscope-current-session-shortcuts-'+engine+'.png'});
   await page.click('#tools-compare-live');assert.equal(await page.locator('[data-tools-tab=compare]').getAttribute('aria-pressed'),'true');
   assert.equal(await page.locator('#tools-live-window').inputValue(),'Infinity','Live starts at Full range');
@@ -142,8 +142,8 @@ const source=instrument(prepareSource(fs.readFileSync(path.join(__dirname,'../ti
   assert.equal(await page.locator('#tools-live-samples tbody tr').count(),40,'finding a model never filters the comparison');await page.fill('#tools-live-search','');
   await page.locator('#tools-live-chooser').evaluate(element=>element.open=false);await screenshot('live');
 
-  async function assertGlobalRecent(expected=62,fullRange=false){
-   assert.equal(await page.locator('#tools-recent-range').inputValue(),fullRange?'Infinity':'86400000');
+  async function assertGlobalRecent(expected=62){
+   assert.equal(await page.locator('#tools-recent-range').inputValue(),'86400000');
    assert.match(await page.locator('#tools-recent-status').textContent(),new RegExp('\\b'+expected+' sessions'));
    const found=[];
    while(await page.locator('#tools-recent-previous').isEnabled())await page.click('#tools-recent-previous');
@@ -151,11 +151,11 @@ const source=instrument(prepareSource(fs.readFileSync(path.join(__dirname,'../ti
     if(await page.locator('#tools-recent-next').isDisabled())break;await page.click('#tools-recent-next');}while(true);
    assert.equal(found.length,expected);
    for(const room of ['alpha_model','beta_model','gamma_model','cross_day_model','boundary_model'])assert(found.includes(room),room+' is included globally');
-   for(const room of ['old_only_model','enclosing_model'])assert.equal(found.includes(room),fullRange,room+' has a saved sample older than 24 hours');
+   for(const room of ['old_only_model','enclosing_model'])assert(!found.includes(room),room+' has no saved sample in the last 24 hours');
    assert(!found.includes('future_only_model'),'the timeline excludes future-only recordings');
    assert.equal(await page.locator('#tools-chart-inspection tbody tr').count(),30);
   }
-  // Saved timeline ignores Saved filters and starts at 24 hours.
+  // Last 24h ignores Saved filters and starts at 24 hours.
   await page.click('#tools-compare-saved');await picker();await page.selectOption('#tools-analysis-model','alpha_model');await page.fill('#tools-analysis-search','No matching recording');
   await page.click('#tools-compare-recent');await assertGlobalRecent();
   await page.click('[data-tools-tab=library]');await openLibraryBook(page);await page.selectOption('#tools-library-model','alpha_model');
@@ -166,11 +166,11 @@ const source=instrument(prepareSource(fs.readFileSync(path.join(__dirname,'../ti
   assert.match(await page.locator('#tools-recent-comparison h3').textContent(),/all models/i);
   await page.click('[data-tools-tab=library]');await openLibraryBook(page);await page.click('#tools-library-clear');await page.selectOption('#tools-library-model','alpha_model');
   await page.click('#tools-model-history');await page.click('#tools-history-last24h');await assertGlobalRecent();
-  await page.selectOption('#tools-recent-range','Infinity');await assertGlobalRecent(64,true);
+  assert.equal(await page.locator('#tools-recent-range option[value=Infinity]').count(),0);
   await page.click('#tools-recent-freeze');assert(await page.locator('#tools-recent-refresh').isDisabled());
-  await page.evaluate(()=>ViewerTracker.__expanded.addRecent());assert.match(await page.locator('#tools-recent-status').textContent(),/64 sessions/);
-  await page.click('#tools-recent-freeze');await assertGlobalRecent(65,true);
-  assert.match(await page.locator('#tools-recent-status').textContent(),/8 models/);
+  await page.evaluate(()=>ViewerTracker.__expanded.addRecent());assert.match(await page.locator('#tools-recent-status').textContent(),/62 sessions/);
+  await page.click('#tools-recent-freeze');await assertGlobalRecent(63);
+  assert.match(await page.locator('#tools-recent-status').textContent(),/6 models/);
   await page.selectOption('#tools-recent-range','43200000');
   assert.match(await page.locator('#tools-recent-status').textContent(),/50 sessions/,'the 12-hour preset filters actual recent samples from every model');
   await page.click('#tools-recent-metric-total');await page.click('#tools-recent-refresh');
@@ -185,7 +185,7 @@ const source=instrument(prepareSource(fs.readFileSync(path.join(__dirname,'../ti
   assert.equal(await page.locator('#tools-live-models').count(),1,'Current Live card routes directly to live models');
   await page.click('#tools-compare-recent');assert.equal(await page.locator('#tools-recent-range').inputValue(),'43200000');
   await page.click('[data-tools-tab=library]');await page.click('#tools-compare-last24h');
-  assert.equal(await page.locator('#tools-recent-range').inputValue(),'86400000','the Saved timeline shortcut returns to 24 hours');
+  assert.equal(await page.locator('#tools-recent-range').inputValue(),'86400000','the Last 24h shortcut returns to 24 hours');
   await assertGlobalRecent(63);
   await screenshot('recent');
   for(const bright of [false,true]){await page.locator('#dark-mode-toggle').setChecked(!bright);await page.setViewportSize({width:380,height:850});
@@ -380,7 +380,7 @@ const source=instrument(prepareSource(fs.readFileSync(path.join(__dirname,'../ti
   assert.match(await page.locator('#tools-compact-status').textContent(),/frozen/i);
   assert(!(await page.locator('.tools-chart-legend input').isChecked()),'narrowing a frozen Recent range retains the hidden session');
   const timelineLine=page.locator('.tools-chart-legend input');
-  await timelineLine.check();assert(await timelineLine.isChecked(),'the Saved timeline legend selects a line in Chart only');
+  await timelineLine.check();assert(await timelineLine.isChecked(),'the Last 24h legend selects a line in Chart only');
   await timelineLine.uncheck();
   assert.doesNotMatch(await page.locator('#tools-chart-inspection caption').textContent(),/pinned/,'an intentional preset resets inspection and zoom');
   await page.selectOption('#tools-recent-range','86400000');

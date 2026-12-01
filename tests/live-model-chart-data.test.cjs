@@ -4,6 +4,10 @@ function archive(room, timestamps, values, breaks = timestamps.map(() => false))
     return {room, session: {history: {timestamps, breaks, total: values, anonymous: values.map(() => 5),
         withTokens: values.map(value => Math.floor(value / 2)), red: values.map(() => 1)}}};
 }
+function freeze(value) {
+    if (value && typeof value === 'object' && !Object.isFrozen(value)) {Object.values(value).forEach(freeze); Object.freeze(value);}
+    return value;
+}
 
 test('replacing any selected live model reuses its free color without changing other visible models', async () => {
     const {allocateLiveModelColors} = await import('../src/live-model-chart-data.js');
@@ -205,4 +209,66 @@ test('Full sessions bounds exclude future, out-of-order and invalid-value sample
     assert.deepEqual(futureOnly.series[0].times, []); assert.equal(futureOnly.excludedSamples, 1);
     const empty = buildLiveModelSeries([], 'total', {now, windowMs: Infinity});
     assert.equal(empty.originAt, now); assert.equal(empty.axisMs, 1000);
+});
+
+test('unchanged immutable recordings reuse projections without rereading complete histories', async () => {
+    const {buildLiveModelSeries} = await import('../src/live-model-chart-data.js');
+    const reads = {times: 0, values: 0};
+    const observed = (values, key) => new Proxy(Object.freeze(values), {get(target, property, receiver) {
+        if (/^\d+$/.test(String(property))) reads[key]++;
+        return Reflect.get(target, property, receiver);
+    }});
+    const times = Array.from({length: 10000}, (_, index) => 100000 + index * 1000);
+    const source = archive('unchanged', times, times.map((_, index) => index));
+    source.session.history.timestamps = observed(times, 'times');
+    source.session.history.total = observed(source.session.history.total, 'values');
+    freeze(source);
+    const options = {now: times.at(-1), windowMs: Infinity};
+    const first = buildLiveModelSeries([source], 'total', options);
+    reads.times = 0; reads.values = 0;
+    const heartbeat = buildLiveModelSeries([source], 'total', {...options, now: options.now + 30000});
+    assert.equal(heartbeat.series[0], first.series[0], 'a later heartbeat retains the exact unchanged projected source');
+    assert(reads.times < 40, 'warm eligibility uses a binary cutoff lookup rather than a full timestamp pass: ' + reads.times);
+    assert.equal(reads.values, 0, 'unchanged values are not traversed again');
+    assert(Object.isFrozen(heartbeat.series[0]));
+    assert(Object.values(heartbeat.series[0]).every(Object.isFrozen));
+    const added = freeze(archive('new', [options.now - 1000, options.now], [10, 20]));
+    const expanded = buildLiveModelSeries([source, added], 'total', options);
+    assert.equal(expanded.series[0], first.series[0], 'adding another recording does not recreate unchanged projections');
+    assert.notEqual(buildLiveModelSeries([source], 'room', options).series[0], first.series[0], 'metrics keep separate projections');
+    const returned = buildLiveModelSeries([source], 'total', options);
+    assert.notEqual(returned.series[0], first.series[0], 'switching metrics evicts the previous prepared history to bound memory');
+    assert.deepEqual(returned.series[0], first.series[0], 'eviction changes no projected samples');
+    assert.equal(buildLiveModelSeries([source], 'total', options).series[0], returned.series[0], 'the current metric remains warm');
+});
+
+test('cached projections preserve future eligibility, invalid samples, duplicate timestamps and backward clock changes', async () => {
+    const {buildLiveModelSeries} = await import('../src/live-model-chart-data.js');
+    const input = archive('clock_changes', [100000, 500000, 200000, 200000, 400000, 600000], [1, 5, 2, 3, NaN, 6]);
+    const immutable = freeze(archive(input.room, input.session.history.timestamps.slice(), input.session.history.total.slice()));
+    for (const now of [250000, 450000, 550000, 650000, 250000, 550000]) {
+        for (const windowMs of [Infinity, 150000]) {
+            assert.deepEqual(buildLiveModelSeries([immutable], 'total', {now, windowMs}),
+                buildLiveModelSeries([input], 'total', {now, windowMs}), 'cached and fresh filtering agree at ' + now + '/' + windowMs);
+        }
+    }
+    const early = buildLiveModelSeries([immutable], 'total', {now: 250000, windowMs: Infinity});
+    assert.deepEqual(early.series[0].timestamps, [100000, 200000, 200000]);
+    assert.deepEqual(early.series[0].breaks, [false, true, false], 'an excluded future sample still breaks the next accepted connection');
+    const later = buildLiveModelSeries([immutable], 'total', {now: 550000, windowMs: Infinity});
+    assert.deepEqual(later.series[0].timestamps, [100000, 500000]);
+});
+
+test('mutable and shallow-frozen recordings remain fresh after sample, value and gap changes', async () => {
+    const {buildLiveModelSeries} = await import('../src/live-model-chart-data.js');
+    const source = Object.freeze(archive('mutable_history', [100000, 200000], [10, 20]));
+    const options = {now: 400000, windowMs: Infinity};
+    const first = buildLiveModelSeries([source], 'total', options);
+    source.session.history.total[1] = 25; source.session.history.breaks[1] = true;
+    source.session.history.timestamps.push(300000); source.session.history.total.push(30); source.session.history.breaks.push(false);
+    const second = buildLiveModelSeries([source], 'total', options);
+    assert.notEqual(second.series[0], first.series[0]);
+    assert.deepEqual(first.series[0].values, [10, 20], 'an earlier projection is an independent snapshot');
+    assert.deepEqual(second.series[0].values, [10, 25, 30]); assert.deepEqual(second.series[0].breaks, [false, true, false]);
+    assert.equal(second.axisMs, 200000);
 });
