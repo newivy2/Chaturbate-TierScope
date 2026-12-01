@@ -1,8 +1,8 @@
 # TierScope — Usage and development notes
 
-Detailed reference for **3.33.1**. [Connection recovery guide](docs/connection-recovery.md). [Comparison fading and history guide](docs/comparison-history-shadows.md). [24h comparison guide](docs/clock-comparison.md). [Library chart controls guide](docs/library-chart-controls.md). [Follow live guide](docs/follow-live.md). [Audience trends and ratio guide](docs/audience-trends.md). [Sessions Book guide](docs/sessions-book.md). [ATH cleanup guide](docs/ath-retention.md). The simplified Current Live Session card provides Keep in Library, Auto, Compare with previous, Compare all live sessions, Compare last 24h sessions, and History. File controls are below the session list, and exports remain on stored-session menus and the separate replay card. Development uses modular sources and a single installable script; see [BUILDING.md](BUILDING.md). For installation instructions, see the [README](readme.md).
+Detailed reference for **3.34.0**. [Connection recovery guide](docs/connection-recovery.md). [Comparison fading and history guide](docs/comparison-history-shadows.md). [24h comparison guide](docs/clock-comparison.md). [Library chart controls guide](docs/library-chart-controls.md). [Follow live guide](docs/follow-live.md). [Audience trends and ratio guide](docs/audience-trends.md). [Sessions Book guide](docs/sessions-book.md). [ATH cleanup guide](docs/ath-retention.md). The simplified Current Live Session card provides Keep in Library, Auto, Compare with previous, Compare all live sessions, Compare last 24h sessions, and History. File controls are below the session list, and exports remain on stored-session menus and the separate replay card. Development uses modular sources and a single installable script; see [BUILDING.md](BUILDING.md). For installation instructions, see the [README](readme.md).
 
-In the **3.34.0 beta**, [Last 24h](docs/expanded-comparisons.md) compares saved recordings in windows up to 24 hours.
+In **3.34.0**, [Last 24h](docs/expanded-comparisons.md) compares saved recordings in windows up to 24 hours.
 
 [Independent Library appearance and chart-only comparisons](docs/library-appearance.md) are available in **3.31.0**.
 
@@ -565,6 +565,7 @@ A room-level storage access failure can still make saving read-only. Individual 
 
 | Version | Notes |
 | --- | --- |
+| **3.34.0** | Verify bulk Library replacements before deleting originals. Split routine automatic-save validation into browser tasks, reuse calculations for unchanged comparison recordings, and restore Last 24h with presets through 24 hours. |
 | **3.34.0-beta.1** | Verify Library replacements before removing originals. Split scan-triggered Library validation across browser tasks and reuse calculations for unchanged comparison recordings. Restore Last 24h with presets through 24 hours. |
 | **3.33.1** | Start Saved timeline at 24 hours, including from its shortcuts. |
 | **3.33.0** | Reduce scan work and repeated automatic keeping costs. Automatically add new Live models, open comparisons at Full range, expose session controls above Chart only plots, and emphasize the current or newest saved session. |
