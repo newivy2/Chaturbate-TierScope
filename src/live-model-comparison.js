@@ -95,6 +95,7 @@ export function renderLiveModelsComparison(parent, {state, getMetric, metricCont
     node(root, 'p', 'The chart uses actual dates and clock times, including midnight crossings. Gaps stay gaps and lines end at their last accepted sample. A stale source may be suspended or closed; its old counts are never treated as a fresh scan. Keeping sessions in Library remains a separate choice.', 'tools-muted');
     let disposed = false, refreshing = false, view = null, observer = null, detach = null, detachDismissals = null, resetRange = false;
     let clearableSources = [];
+    let drawnData = null, drawnStyle = '';
     let rows = new Map(), currentGroups = new Map(), reportData = [], topology = '', plotSignature = '', notice = '', userNotice = '';
     function age(time, at) {
         if (!Number.isFinite(time)) return 'No sample';
@@ -115,6 +116,7 @@ export function renderLiveModelsComparison(parent, {state, getMetric, metricCont
         if (view) {rememberChart(); view.dispose(); view = null;}
         if (observer) {observer.disconnect(); observer = null;}
         chartHost.replaceChildren();
+        drawnData = null; drawnStyle = '';
     }
     function choose(source, checked) {
         if (!source) return;
@@ -223,12 +225,18 @@ export function renderLiveModelsComparison(parent, {state, getMetric, metricCont
                 const live = isOngoingLiveModelStatus(source.status);
                 return {live, primary: live && source.room === currentRoom};
             })};
-        if (view) view.update(data.series, data.axisMs, ANALYSIS_METRICS[getMetric()], 'live', config);
-        else {
+        const style = JSON.stringify([getMetric(), config.colorIndices, config.rankTimes, config.seriesStyles]);
+        const sameData = drawnData && drawnData.originAt === data.originAt && drawnData.axisMs === data.axisMs &&
+            drawnData.series.length === data.series.length && data.series.every((source, index) => source === drawnData.series[index]);
+        // Heartbeats and status labels can change without changing any sample
+        // or visual style. Keep the existing bitmap and inspection state then.
+        if (view && (force || !sameData || drawnStyle !== style)) view.update(data.series, data.axisMs, ANALYSIS_METRICS[getMetric()], 'live', config);
+        else if (!view) {
             view = renderAnalysisChart(chartHost, data.series, selected.map(source => source.room), data.axisMs,
                 ANALYSIS_METRICS[getMetric()], state.chartState, 'live', config);
             if (window.ResizeObserver) {observer = new window.ResizeObserver(view.draw); observer.observe(view.canvas);}
         }
+        drawnData = data; drawnStyle = style;
         if (resetRange) {view.resetRange(); resetRange = false;}
         state.chartIds = ids.slice();
         state.displayAt = state.frozen ? state.frozenAt : at;

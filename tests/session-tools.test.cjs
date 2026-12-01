@@ -132,11 +132,13 @@ test('a 1000-recording backup round trips, rejects overflow at defaults and acce
 });
 test('restore reports incomplete recovery if storage also refuses rollback',()=>{
  const s=fresh();peak(s,'room_a',10);peak(s,'room_b',20);const backup=clean(s.api.__data.createTierScopeBackup(false));
- const h=fresh(),set=h.context.GM_setValue;let n=0;
- h.context.GM_setValue=(key,value)=>{if(++n===2)throw new Error('write blocked');set(key,value);};
- h.context.GM_deleteValue=()=>{throw new Error('delete blocked');};
- assert.throws(()=>h.api.__data.restoreTierScopeBackup(backup),/Restore incomplete; some changes may remain/);
- assert.equal(h.api.__data.readAllTimeHighs('room_a').highs.red.value,10);
+ for(const silent of [true,false]){
+  const h=fresh(),set=h.context.GM_setValue;let n=0;
+  h.context.GM_setValue=(key,value)=>{if(++n===2)throw new Error('write blocked');set(key,value);};
+  h.context.GM_deleteValue=()=>{if(!silent)throw new Error('delete blocked');};
+  assert.throws(()=>h.api.__data.restoreTierScopeBackup(backup),/Restore incomplete; some changes may remain/);
+  assert.equal(h.api.__data.readAllTimeHighs('room_a').highs.red.value,10);
+ }
 });
 
 test('keeping a growing session updates its entry and name, ignores shorter copies and separates a new session',()=>{
@@ -174,6 +176,51 @@ test('failed updates and backup rollback retain the original recording and its c
  h.context.GM_setValue=set;const result=d.restoreTierScopeBackup(backup);assert.equal(result.recordings,0);assert.equal(result.updatedRecordings,1);
  assert.equal(d.readSessionLibrary().count,1);assert.equal(d.readSessionLibrary().entries[0].title,'Preserve me');
  assert.equal(d.readSessionLibrary().entries[0].archive.session.history.timestamps.length,3);
+});
+test('restore keeps the original and rolls back other writes if a Library replacement is silently dropped',()=>{
+ const h=fresh(),d=h.api.__data,original=d.keepSessionInLibrary(archive(h),'Keep me');
+ h.advance(60000);h.t.sample(6);
+ const backup=clean(d.createTierScopeBackup(false));backup.library=[{title:'Imported',archive:archive(h)}];
+ const before=snapshot(h),set=h.context.GM_setValue;
+ h.context.GM_setValue=(key,value)=>{if(!key.startsWith('tierscope:library:'))set(key,value);};
+ assert.throws(()=>d.restoreTierScopeBackup(backup),/rolled back.*Library save could not be verified/);
+ assert.equal(snapshot(h),before);
+ assert.equal(d.readSessionLibrary().entries[0].id,original.id);
+});
+test('restore rolls back a replacement when another tab edits or deletes its source during the write',()=>{
+ for(const edit of [true,false]){
+  const h=fresh(),d=h.api.__data,original=d.keepSessionInLibrary(archive(h),'Original');
+  h.advance(60000);h.t.sample(6);
+  const backup=clean(d.createTierScopeBackup(false));backup.library=[{title:'Imported',archive:archive(h)}];
+  const key='tierscope:library:v1:'+original.id,set=h.context.GM_setValue,remove=h.context.GM_deleteValue;
+  const revised=JSON.stringify({...JSON.parse(h.storage.get(key)),title:'Renamed in another tab',notes:'Concurrent note'});
+  h.context.GM_setValue=(name,value)=>{
+   set(name,value);
+   if(name.startsWith('tierscope:library:')&&name!==key){if(edit)set(key,revised);else remove(key);}
+  };
+  assert.throws(()=>d.restoreTierScopeBackup(backup),/rolled back.*changed in another tab/);
+  assert.deepEqual([...h.storage].filter(([name])=>name.startsWith('tierscope:library:')),edit?[[key,revised]]:[]);
+ }
+});
+test('restore verifies chained Library replacements before deleting any recording they supersede',()=>{
+ const h=fresh(),d=h.api.__data,original=d.keepSessionInLibrary(archive(h),'Retain title');
+ h.advance(60000);h.t.sample(6);const longer=archive(h);
+ h.advance(60000);h.t.sample(8);const longest=archive(h);
+ const backup=clean(d.createTierScopeBackup(false));
+ backup.library=[{title:'Middle update',archive:longer},{title:'Final update',archive:longest}];
+ const before=snapshot(h),set=h.context.GM_setValue;
+ h.context.GM_setValue=(key,value)=>{
+  if(key.startsWith('tierscope:library:')&&JSON.parse(value).archive.session.history.timestamps.length===4)return;
+  set(key,value);
+ };
+ assert.throws(()=>d.restoreTierScopeBackup(backup),/rolled back.*Library save could not be verified/);
+ assert.equal(snapshot(h),before,'rollback removes the earlier staged update and retains the original');
+ h.context.GM_setValue=set;
+ assert.equal(d.restoreTierScopeBackup(backup).updatedRecordings,2);
+ const [entry]=d.readSessionLibrary().entries;
+ assert.equal(entry.title,'Retain title');assert.equal(entry.lineage,original.id);
+ assert.deepEqual(clean(entry.archive),longest);
+ assert.equal([...h.storage.keys()].filter(key=>key.startsWith('tierscope:library:')).length,1);
 });
 test('a full 1000-entry library can update a session without consuming another recording slot',()=>{
  const h=fresh(),d=h.api.__data;fillLibrary(h,1000);h.advance(60000);h.t.sample(6);

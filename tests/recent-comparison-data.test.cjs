@@ -21,6 +21,29 @@ test('Last 24h includes both endpoints and excludes old, future and empty record
     assert.equal(result.entries[0], entries[1], 'selection retains source identity for snapshot caching');
 });
 
+test('immutable timestamp indexes avoid repeated traversal while retaining exact inclusive windows and original sample indices', async () => {
+    const {selectRecentComparisonEntries} = await import('../src/recent-comparison-data.js');
+    let reads = 0;
+    const timestamps = Array.from({length: 10000}, (_, index) => now - 9999000 + index * 1000);
+    const source = entry('indexed', 'alice', timestamps);
+    source.archive.session.history.timestamps = new Proxy(Object.freeze(timestamps), {get(target, key, receiver) {
+        if (/^\d+$/.test(String(key))) reads++;
+        return Reflect.get(target, key, receiver);
+    }});
+    selectRecentComparisonEntries([source], now, 3600000); reads = 0;
+    const selected = selectRecentComparisonEntries([source], now, 900000);
+    assert.equal(selected.sampleCount, 901); assert.equal(selected.metadata[0].latestIndex, 9999);
+    assert(reads < 50, 'a warm range change uses binary boundaries rather than visiting all samples: ' + reads);
+    const raw = [now + 1, now - 1000, now - 2000, now - 1000, -1, NaN];
+    const mutable = entry('unordered', 'alice', raw.slice()), immutable = entry('unordered', 'alice', Object.freeze(raw.slice()));
+    for (const at of [now, now + 1, now - 1000, now - 2001, now]) {
+        assert.deepEqual(selectRecentComparisonEntries([immutable], at, 3600000), selectRecentComparisonEntries([mutable], at, 3600000));
+    }
+    assert.equal(selectRecentComparisonEntries([immutable], now).metadata[0].latestIndex, 3, 'tied dates retain the later original sample index');
+    mutable.archive.session.history.timestamps.push(now);
+    assert.equal(selectRecentComparisonEntries([mutable], now).metadata[0].latestIndex, 6, 'mutable histories are not cached');
+});
+
 test('old starts and long sessions qualify through any real recent sample, including before a future tail', async () => {
     const {selectRecentComparisonEntries} = await import('../src/recent-comparison-data.js');
     const long = entry('long', 'alice', [now - 3 * day, now - day - 1, now - day, now - 1000, now + 1],

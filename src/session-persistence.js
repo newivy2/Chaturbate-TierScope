@@ -22,7 +22,12 @@ export function restoreSessionState(data) {
     restoreTrendPreferences(data.trendComparisonMode, data.autoTrendEscalation);
 }
 
-export function saveSession(model, flushLibrary = false) {
+function refreshSaveFeedback() {
+    try { updateAcquisitionStatus(); refreshPanelOptions(); }
+    catch (error) { log('Save feedback unavailable: ' + error.message); }
+}
+
+export function saveSession(model, flushLibrary = false, deferLibrary = false) {
     if (!model || model === 'unknown') return;
     try {
         var savedAt = null;
@@ -75,10 +80,9 @@ export function saveSession(model, flushLibrary = false) {
         log('Failed to save session: ' + e);
         return {status: 'failed', error: e.message || String(e)};
     } finally {
-        keepFavoriteSession(model, flushLibrary);
+        keepFavoriteSession(model, flushLibrary, deferLibrary ? refreshSaveFeedback : null);
         publishLiveModelSource(result?.status === 'saved' ? savedAt : null);
-        try { updateAcquisitionStatus(); refreshPanelOptions(); }
-        catch (error) { log('Save feedback unavailable: ' + error.message); }
+        refreshSaveFeedback();
     }
 }
 

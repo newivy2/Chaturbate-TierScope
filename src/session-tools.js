@@ -1,4 +1,3 @@
-import { CLOCK_DAY_MS, clockSessionDuration, projectClockSeries } from './analysis-clock-data.js';
 import { createAnalysisFollower } from './analysis-follow.js';
 import { getPersistentBackgroundComparisonStates, initializeBackgroundTracking, readPersistentBackgroundComparisonSources, startPersistentBackgroundComparison, stopPersistentBackgroundComparison, subscribePersistentBackgroundComparison } from './background-tracking-lifecycle.js';
 import { clearComparisonDismissalsForRoom, dismissComparisonSources, isComparisonDismissed, subscribeComparisonDismissals } from './comparison-dismissals.js';
@@ -41,7 +40,8 @@ import { getStorageKey } from './record-validation.js';
 import { downloadRecording } from './recording-exports.js';
 import { downloadTrackingReport } from './reports.js';
 import { runtime } from './runtime.js';
-import { ANALYSIS_METRICS, analysisSeries, averageAnalysisThresholds, compareRecordingSet, parseAnalysisThresholds, summarizeAudience, summarizeSession, summarizeThresholds } from './session-analysis.js';
+import { createSavedComparisonAnalysis } from './saved-comparison-analysis.js';
+import { ANALYSIS_METRICS, analysisSeries, averageAnalysisThresholds, parseAnalysisThresholds, summarizeAudience, summarizeSession, summarizeThresholds } from './session-analysis.js';
 import { captureSessionFile, captureLiveSessionFile } from './session-capture.js';
 import { validateSessionFile } from './session-file-format.js';
 import { getSessionSaveState } from './session-health.js';
@@ -106,6 +106,7 @@ export function openSessionTools(focusTarget) {
     const pickerOpen = {summary: false, compare: true};
     let analysisView = null, analysisOutput = null, analysisSources = null, analysisReports = null;
     const analysisStates = new Map();
+    const savedComparison = createSavedComparisonAnalysis();
     let libraryRoom = null, chartDraw = null, analysisPreferenceError = savedAnalysis.error;
     let observedSource = null, observedSignature = '';
     let refreshCapacity = null, capacityCheckpoint = '';
@@ -276,8 +277,8 @@ export function openSessionTools(focusTarget) {
                 const saved = automaticLibraryStatus(context.room).savedAt;
                 if (saved && historyDiscovery !== String(saved)) { historyDiscovery = String(saved); readLibrary(); }
             }
-            const items = tab === 'history' ? followedEntries() : sourceOptions().filter(item =>
-                (tab === 'summary' ? [selectedA] : [selectedA, selectedB, ...selectedExtra]).includes(item.id));
+            const selected = new Set(tab === 'summary' ? [selectedA] : [selectedA, selectedB, ...selectedExtra]);
+            const items = tab === 'history' ? followedEntries() : sourceOptions().filter(item => selected.has(item.id));
             candidates = items.filter(item => !(item.id === 'current' && currentArchiveIsReplay) &&
                 item.archive.room.toLowerCase() === context.room.toLowerCase() &&
                 item.archive.session.sessionStartedAt === runtime.sessionStartedAt &&
@@ -475,7 +476,7 @@ export function openSessionTools(focusTarget) {
         if (!replay) {
             const comparisons = node(card, 'div', undefined, 'tools-actions');
             button(comparisons, 'Compare all live sessions', openLiveComparison, 'tools-compare-live').title = 'Compare models being tracked in your open TierScope tabs and this Library.';
-            button(comparisons, 'Compare saved timeline', openRecentComparison, 'tools-compare-last24h').title = 'Compare all models with saved samples in the last 24 hours.';
+            button(comparisons, 'Compare last 24h sessions', openRecentComparison, 'tools-compare-last24h').title = 'Compare all models with saved samples in the last 24 hours.';
             backgroundComparisonControls(card, true);
         }
         if (replay) {
@@ -693,7 +694,7 @@ export function openSessionTools(focusTarget) {
             });
         }
         const actions = node(content, 'div', undefined, 'tools-actions tools-library-management'); actions.id = 'tools-library-management';
-        button(actions, 'Compare saved timeline · all models', openRecentComparison, 'tools-last24h');
+        button(actions, 'Compare last 24h · all models', openRecentComparison, 'tools-last24h');
         button(actions, 'Open saved file…', () => chooseFile(runtime.SESSION_FILE_MAX_BYTES, value => {
             openSessionReplay(validateSessionFile(value)); observedSignature = ''; refreshCurrent();
             tell('File opened in replay. Use Keep in library to store it here.');
@@ -962,12 +963,8 @@ export function openSessionTools(focusTarget) {
             return id === 'live' || followers[tab]?.get(id)?.archive === archive;
         });
     }
-    function chart(archives, labels, endMs, ids) {
+    function chart(archives, labels, endMs, ids, series) {
         const axisMode = tab === 'compare' ? compareAxis : 'elapsed';
-        const series = archives.map(archive => {
-            const source = {...analysisSeries(archive, metric), timestamps: archive.session.history.timestamps};
-            return axisMode === 'clock' ? {...source, clock: projectClockSeries(source)} : source;
-        });
         const liveIndex = currentAnalysisIndex(archives, ids);
         const config = {rankTimes: archives.map(archive => archive.session.sessionStartedAt),
             seriesStyles: archives.map((_, index) => index === liveIndex ? {live: true, primary: true} : {})};
@@ -988,7 +985,7 @@ export function openSessionTools(focusTarget) {
         if (comparing) {
             const mode = node(content, 'div', undefined, 'tools-actions tools-comparison-mode');
             mode.setAttribute('role', 'group'); mode.setAttribute('aria-label', 'Comparison source');
-            for (const [value, title] of [['saved', 'Saved sessions'], ['live', 'Live models'], ['recent', 'Saved timeline']]) {
+            for (const [value, title] of [['saved', 'Saved sessions'], ['live', 'Live models'], ['recent', 'Last 24h']]) {
                 const control = button(mode, title, () => {
                     if (value === 'saved') openSavedComparison(); else {compareMode = value; render('compare');}
                 }, 'tools-compare-' + value);
@@ -1020,8 +1017,8 @@ export function openSessionTools(focusTarget) {
         refreshAnalysis();
     }
     function refreshAnalysis(redrawChart = true, liveUpdate = false) {
-        const comparing = tab === 'compare', options = sourceOptions();
         if (!analysisOutput) return;
+        const comparing = tab === 'compare', options = sourceOptions();
         const {overview, controls, results} = analysisReports;
         syncComparisonAxis();
         overview.replaceChildren(); results.replaceChildren(); controls.hidden = false; message.textContent = '';
@@ -1032,16 +1029,16 @@ export function openSessionTools(focusTarget) {
         }
         if (comparing) {
             if (new Set([selectedA, selectedB, ...selectedExtra]).size !== 2 + selectedExtra.length) { controls.hidden = true; node(overview, 'p', 'Choose a different session in each comparison slot.'); return; }
-            const ids = [...new Set([selectedA, selectedB, ...selectedExtra])], recordings = ids.map(id => optionById.get(id)).filter(item => !!item);
-            const archives = recordings.map(item => item.archive), clock = compareAxis === 'clock';
-            const result = compareRecordingSet(archives, metric, threshold, !clock && sharedLength);
-            const tooLong = clock ? archives.flatMap((archive, index) => clockSessionDuration(archive) > CLOCK_DAY_MS ? [comparisonLabel(index)] : []) : [];
-            if (tooLong.length) {
+            const ids = [selectedA, selectedB, ...selectedExtra], recordings = ids.map(id => optionById.get(id));
+            const archives = recordings.map(item => item.archive);
+            const {summaries, statisticsLabels, unavailable, series, axisMs} = savedComparison.prepare(archives,
+                {metric, threshold, sharedLength, axisMode: compareAxis, includeChart: redrawChart});
+            if (unavailable.length) {
                 clearAnalysisChart();
-                node(overview, 'p', '24h chart unavailable: session' + (tooLong.length > 1 ? 's ' : ' ') + tooLong.join(', ') +
-                    ' exceed' + (tooLong.length === 1 ? 's' : '') + ' 24 hours. Choose Elapsed time or select shorter sessions.', 'tools-muted');
-            } else if (redrawChart) chart(archives, recordings.map(item => item.title), clock ? CLOCK_DAY_MS : result.axisMs, ids);
-            summaryTable(result.summaries, recordings.map((item, index) => comparisonLabel(index)), true, results);
+                node(overview, 'p', '24h chart unavailable: session' + (unavailable.length > 1 ? 's ' : ' ') + unavailable.join(', ') +
+                    ' exceed' + (unavailable.length === 1 ? 's' : '') + ' 24 hours. Choose Elapsed time or select shorter sessions.', 'tools-muted');
+            } else if (series) chart(archives, recordings.map(item => item.title), axisMs, ids, series);
+            summaryTable(summaries, statisticsLabels, true, results);
         } else {
             const summary = summarizeSession(a.archive, metric, threshold);
             // A custom choice belongs to this displayed snapshot and metric only.
@@ -1055,7 +1052,8 @@ export function openSessionTools(focusTarget) {
                 if (!thresholdDirty) { input.value = summaryThresholds.join(', '); input.setCustomValidity(''); }
             }
             dialog.querySelector('#tools-average-thresholds').disabled = summary.mean === null;
-            if (redrawChart) chart([a.archive], [a.title], summary.spanMs, [a.id]);
+            if (redrawChart) chart([a.archive], [a.title], summary.spanMs, [a.id],
+                [{...analysisSeries(a.archive, metric), timestamps: a.archive.session.history.timestamps}]);
             audienceOverview(a.archive, overview); thresholdTable(a.archive, results);
             node(results, 'h3', ANALYSIS_METRICS[metric] + ' — details');
             summaryTable([summary], [a.archive.room], false, results);
@@ -1154,7 +1152,7 @@ export function openSessionTools(focusTarget) {
         if (liveModelsView) { liveModelsView.dispose(); liveModelsView = null; }
         fileRequest++; refreshSessionTools = null; refreshCapacity = null; chartDraw = null; historyView = null; followControls = null; liveCapture = null;
         if (chartDispose) { chartDispose(); chartDispose = null; }
-        analysisStates.clear(); analysisView = null; analysisSources = null; analysisOutput = null; analysisReports = null;
+        analysisStates.clear(); savedComparison.clear(); analysisView = null; analysisSources = null; analysisOutput = null; analysisReports = null;
         libraryReader.clear(); modelHistoryReader.clear(); options = []; optionsLibrary = null; optionsArchive = null; optionsLiveArchive = null; library = null; currentArchive = null; liveComparisonArchive = null;
         cancelGifExport();
         if (detachDock) detachDock();
@@ -1205,7 +1203,7 @@ export function openSessionTools(focusTarget) {
                 if (counts.size) status = [...counts].map(([name, count]) => count + ' ' + name).join(' · ') + ' · ' + status;
                 sourceWarning = [...counts.keys()].some(name => !['paused', 'waiting'].includes(name));
             }
-            return {label: ({saved: 'Saved sessions', live: 'Live models', recent: 'Saved timeline'})[compareMode] + ' · ' + ANALYSIS_METRICS[metric],
+            return {label: ({saved: 'Saved sessions', live: 'Live models', recent: 'Last 24h'})[compareMode] + ' · ' + ANALYSIS_METRICS[metric],
                 status, warning: sourceWarning || (compareMode === 'recent' ? !!(recentState.notice || recentState.liveNotice) : /unavailable|stale|pending|failed/i.test(status))};
         },
         modeChanged: enabled => detachDock.setChartOnly(enabled), redraw: () => detachDock.redraw()

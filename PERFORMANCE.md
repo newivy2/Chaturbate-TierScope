@@ -223,3 +223,23 @@ The expanded panel now skips copying and freezing history it already draws in it
 - **Open comparisons.** A scan can refresh an open Library. Large comparisons still recalculate statistics or rebuild plotted data on an update, including data from unchanged recordings. Per-record reuse and batching refreshes merit a separate profile with Library open. The fixture above measures scans with Library closed.
 
 Run `npm run test:scan-performance` to repeat the live scan fixture. Set `TIERSCOPE_SOURCE` to a previous generated userscript for comparison, `TIERSCOPE_CPU_THROTTLE=4` for simulated slowdown, and `TIERSCOPE_BENCH_SIBLINGS=8` for the extra records. For the separate automatic-keeping check, use `TIERSCOPE_BENCH_AUTOMATIC=1 TIERSCOPE_BENCH_ROUNDS=3 TIERSCOPE_CPU_THROTTLE=4 npm run test:library-performance`.
+
+## Scans with Library comparisons open — 3.34.0-beta.1
+
+The open-comparison fixture uses 30 recordings with 10,000 samples each and an accepted scan with 5,000 registered viewers plus the owner. It compares mocked API responses and in-memory GM storage in headless Chromium at simulated 4× CPU slowdown. Each case alternates build order across three fresh-page rounds, with one warm-up and five measured scans per page. The stable baseline was 3.33.1 (`537d43f2`). The measured beta build (`75d81211`) had the new chart reuse and checkpoint scheduling. Later changes limited retention to the current metric and, in Last 24h, recordings that qualify for the widest preset. Each measurement uses one metric and the 30 plotted recordings qualify for its window.
+
+| Open comparison | Median accepted scan | Median main-thread task of at least 50 ms | Longest observed task |
+| --- | ---: | ---: | ---: |
+| Saved sessions | 501 → 229 ms | 486 → 204 ms | 578 → 254 ms |
+| Last 24h | 462 → 239 ms | 438 → 215 ms | 599 → 368 ms |
+| Live models | 459 → 283 ms | 440 → 262 ms | 604 → 317 ms |
+
+Saved sessions enables automatic keeping so it can follow the current recording. The beta completes the automatic checkpoint after the scan, bringing the median combined time from 501 to 429 ms. The longest observed deferred task was 159 ms. The Last 24h fixture measures a rolling chart over saved recordings. Live models measures one changing tab and 29 unchanged tabs. Sample counts and current samples are checked during runs, and every scan still produced a main-thread task of at least 50 ms at this CPU setting.
+
+In the Saved sessions fixture, the number of per-recording series calculations per accepted scan dropped from 90 to 1, and plot reductions from 30 to 1. Live models reused the 29 unchanged recordings' prepared data. An advancing chart axis can still require all visible lines to be reduced and painted. Last 24h reused each recording's accepted samples and reapplied the dated window.
+
+### Cold automatic keeping
+
+A separate three-round Chromium fixture used a closed Library, 36 saved recordings of 10,000 samples, and an already-running 10,000-sample live session. It enabled automatic keeping after a warm-up scan and timed the first qualifying scan and durable checkpoint at 4× slowdown. The median of each run's longest main-thread task fell from **1,208 to 152 ms**. The scan returned in a median **139 ms**, down from **1,222 ms**. The durable checkpoint finished in **1,616 ms**, up from **1,222 ms**, because validation yielded across browser tasks. Every checkpoint included the latest accepted sample. The final commit still gathers current storage values and verifies its replacement. Hidden-tab timer throttling can extend the time before completion.
+
+Run `TIERSCOPE_BENCH_SCAN_VIEW=saved TIERSCOPE_CPU_THROTTLE=4 npm run test:scan-performance` for the open Saved sessions fixture. Use `timeline` or `live` to measure the other modes, and set `TIERSCOPE_SOURCE` to run the same fixture against an earlier built userscript. These measurements isolate script work in Chromium. The actual site, Tampermonkey storage bridge, and browser paint and input latency require separate measurements.

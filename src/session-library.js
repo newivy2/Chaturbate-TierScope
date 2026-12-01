@@ -81,10 +81,58 @@ function findLibraryMatch(entries, archive) {
 // changed, deleted or unreadable record in another tab cannot reuse stale data.
 export function createLibraryReader() {
     const cache = new Map();
-    return {read: () => readSessionLibrary(cache), clear: () => cache.clear()};
+    return {read: prepared => readSessionLibrary(cache, prepared), prepare: current => prepareLibraryRecords(cache, current), clear: () => cache.clear()};
 }
 
-export function readSessionLibrary(cache = null) {
+function readLibraryRecord(key, raw) {
+    let bytes;
+    try { bytes = new TextEncoder().encode(typeof raw === 'string' ? raw : JSON.stringify(raw)).byteLength; }
+    catch (_) { return {raw, bytes: null, data: null}; }
+    try {
+        const id = key.slice(LIBRARY_PREFIX.length), record = JSON.parse(raw);
+        if (record.schemaVersion !== 1 || !Number.isSafeInteger(record.addedAt) || record.addedAt < 0) throw new Error('Invalid library record.');
+        libraryRecordKey(id);
+        const lineage = record.lineage === undefined ? id : record.lineage;
+        libraryRecordKey(lineage);
+        return {raw, bytes, data: {title: libraryTitle(record.title), ...libraryMetadata(record), lineage,
+            addedAt: record.addedAt, archive: validateSessionFile(record.archive)}};
+    } catch (_) { return {raw, bytes, data: null}; }
+}
+
+const libraryTask = () => new Promise(resolve => setTimeout(resolve, 0));
+const libraryClock = () => window.performance?.now() ?? Date.now();
+
+// Decode in short tasks before a scan-triggered checkpoint. These are temporary
+// hints: the actual write still reads storage and compares the exact raw text.
+async function prepareLibraryRecords(cache, current) {
+    await libraryTask();
+    const prepared = new Map();
+    if (!current()) return prepared;
+    const keys = GM_listValues().filter(key => key.startsWith(LIBRARY_PREFIX));
+    const {maxSessions, maxMegabytes} = readLibraryLimits();
+    let remainingBytes = maxMegabytes * LIBRARY_MEGABYTE;
+    let until = libraryClock() + 8;
+    for (const key of keys) {
+        // The commit re-reads cached keys and decodes any whose raw value changed.
+        if (cache.has(key)) continue;
+        let raw;
+        try { raw = GM_getValue(key, undefined); } catch (_) { /* The write will retry the read and report unreadable values. */ }
+        if (typeof raw === 'string') {
+            const record = readLibraryRecord(key, raw);
+            remainingBytes -= record.bytes ?? 0;
+            if (remainingBytes < 0 || prepared.size >= maxSessions) break;
+            prepared.set(key, record);
+        }
+        if (libraryClock() >= until) {
+            await libraryTask();
+            if (!current()) return prepared;
+            until = libraryClock() + 8;
+        }
+    }
+    return prepared;
+}
+
+export function readSessionLibrary(cache = null, prepared = null) {
     const entries = [], damaged = [], unavailable = [], sessions = new Map();
     let bytes = 0, cachedBytes = 0, cachedCount = 0;
     let keys;
@@ -101,22 +149,13 @@ export function readSessionLibrary(cache = null) {
         let cached = cache && cache.get(key);
         if (cached && cached.raw !== raw) { cache.delete(key); cached = null; }
         if (raw === undefined) { if (cache) cache.delete(key); continue; }
-        let recordBytes;
-        try {
-            recordBytes = cached ? cached.bytes : new TextEncoder().encode(typeof raw === 'string' ? raw : JSON.stringify(raw)).byteLength;
-            bytes += recordBytes;
-        } catch (error) { if (cache) cache.delete(key); damaged.push(key); unavailable.push(key); continue; }
+        const hint = prepared?.get(key);
+        const {bytes: recordBytes, data} = cached || (hint?.raw === raw ? hint : readLibraryRecord(key, raw));
+        if (recordBytes === null) { damaged.push(key); unavailable.push(key); continue; }
+        bytes += recordBytes;
+        if (!data) { damaged.push(key); continue; }
         try {
             const id = key.slice(LIBRARY_PREFIX.length);
-            let data = cached && cached.data;
-            if (!data) {
-                const record = JSON.parse(raw);
-                if (record.schemaVersion !== 1 || !Number.isSafeInteger(record.addedAt) || record.addedAt < 0) throw new Error('Invalid library record.');
-                libraryRecordKey(id);
-                const lineage = record.lineage === undefined ? id : record.lineage;
-                libraryRecordKey(lineage);
-                data = {title: libraryTitle(record.title), ...libraryMetadata(record), lineage, addedAt: record.addedAt, archive: validateSessionFile(record.archive)};
-            }
             if (cache) {
                 if (typeof raw === 'string' && cachedCount < LIBRARY_CACHE_MAX_COUNT && cachedBytes + recordBytes <= LIBRARY_CACHE_MAX_BYTES) {
                     if (!cached) {
@@ -188,28 +227,36 @@ export function finalizeLibraryWrites(writes) {
     }
 }
 
+export function verifyLibraryWriteSources(write) {
+    for (const old of write.replaces) {
+        if (GM_getValue(old.key, undefined) !== old.value) {
+            throw new Error('This session changed in another tab. Refresh and retry.');
+        }
+    }
+}
+
+export function verifyLibraryWrite(write) {
+    if (GM_getValue(write.key, undefined) !== write.value) throw new Error('The Library save could not be verified. Try again.');
+}
+
 export function keepSessionInLibrary(archive, title = '', reader = null) {
     const library = reader ? reader.read() : readSessionLibrary();
     const {writes, unchangedIds} = planLibraryChanges([{archive, title}], library);
     if (!writes.length) return {added: false, updated: false, id: unchangedIds[0]};
-    function unchangedSource() {
-        for (const old of writes[0].replaces) if (GM_getValue(old.key, undefined) !== old.value) {
-            throw new Error('This session changed in another tab. Refresh or retry keeping it.');
-        }
-    }
+    const [write] = writes;
     try {
-        unchangedSource();
-        GM_setValue(writes[0].key, writes[0].value);
-        if (GM_getValue(writes[0].key, undefined) !== writes[0].value) throw new Error('The library save could not be verified. Try again.');
+        verifyLibraryWriteSources(write);
+        GM_setValue(write.key, write.value);
         verifyLibraryCapacity(reader);
-        unchangedSource();
+        verifyLibraryWriteSources(write);
+        verifyLibraryWrite(write);
     } catch (error) {
-        try { if (GM_getValue(writes[0].key, null) === writes[0].value) GM_deleteValue(writes[0].key); }
+        try { if (GM_getValue(write.key, undefined) === write.value) GM_deleteValue(write.key); }
         catch (cleanupError) { throw new Error('Library save could not be completed or undone. Refresh the list before retrying.'); }
         throw error;
     }
     finalizeLibraryWrites(writes);
-    return { added: !writes[0].updated, updated: writes[0].updated, id: writes[0].id };
+    return {added: !write.updated, updated: write.updated, id: write.id};
 }
 
 export function verifyLibraryCapacity(reader = null) {

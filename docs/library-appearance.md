@@ -15,9 +15,9 @@ Narrow windows temporarily fit Library to the available space without overwritin
 
 ## Chart-only comparison view
 
-Open a comparison in **Saved sessions**, **Live models** or **Saved timeline**, then select **Chart only** in Library’s header to focus on the chart. Scroll up to choose sessions or models, show or hide lines, or reach the tier, range, and zoom controls. Select **Expand** to return to the full Library.
+Open a comparison in **Saved sessions**, **Live models** or **Last 24h**, then select **Chart only** in Library’s header to focus on the chart. Scroll up to choose sessions or models, show or hide lines, or reach the tier, range, and zoom controls. Select **Expand** to return to the full Library.
 
-Use the same tier icons to change the displayed metric. Live models and Saved timeline retain their range presets. Saved sessions retains its X axis and Match shared length controls. Changes carry back to the full Library because these are the original controls. The chart fills the main scroll viewport by default and is at least as tall as the regular chart at the same scale. Entering Chart only or choosing a different comparison mode brings its chart into view. Background updates preserve where you have scrolled. Short windows can scroll through the chart as well, with the transparency footer kept on screen.
+Use the same tier icons to change the displayed metric. Live models and Last 24h retain their range presets. Saved sessions retains its X axis and Match shared length controls. Changes carry back to the full Library because these are the original controls. The chart fills the main scroll viewport by default and is at least as tall as the regular chart at the same scale. Entering Chart only or choosing a different comparison mode brings its chart into view. Background updates preserve where you have scrolled. Short windows can scroll through the chart as well, with the transparency footer kept on screen.
 
 The pink upper-left grip, percentage reset and bottom transparency slider remain available. Chart-only view remembers its own scale and opacity separately from the full Library. Library opens in its full view next time; chart-only appearance choices remain saved.
 

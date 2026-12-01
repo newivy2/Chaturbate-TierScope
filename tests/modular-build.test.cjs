@@ -87,6 +87,7 @@ for (const file of ['user-list-data.js', 'background-comparison.js', 'background
 featureModules.add('library-chart-only-view.js'); featureModules.add('library-appearance.js'); featureModules.add('connection-status.js'); featureModules.add('request-policy-data.js'); featureModules.add('request-coordination.js');
 for (const file of ['live-model-data.js', 'live-model-sources.js', 'live-model-chart-data.js', 'live-model-comparison.js', 'recent-comparison-data.js', 'recent-comparison.js']) featureModules.add(file);
 featureModules.add('chart-ranges.js');
+featureModules.add('saved-comparison-analysis.js');
 addedFunctions.add('effectiveRequestDeadline'); addedFunctions.add('initializeConnectionRecovery'); addedFunctions.add('shareResponseWait'); addedFunctions.add('requestFailureExplanation');
 
 test('unchanged extracted functions preserve 3.4.0; reviewed changes have behavior coverage', () => {

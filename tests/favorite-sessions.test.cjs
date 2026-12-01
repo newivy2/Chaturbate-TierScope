@@ -94,3 +94,54 @@ test('a delayed response from the previous room cannot enter the automatic Libra
  finish({ok:true,text:async()=>'5,testroom|o|f|0,viewer|t|m|0'});await scanPending;
  assert.equal(JSON.stringify(records(h)),before);assert.equal(h.t.state().history.timestamps.length,0);
 });
+
+async function queueColdCheckpoint(h) {
+ h.t.sample(2);
+ const archive=clean(h.d.captureLiveSessionFile()), prefix='tierscope:library:v1:';
+ for (const room of ['testroom','other_model']) {
+  h.storage.set(prefix+room,JSON.stringify({schemaVersion:1,addedAt:h.context.Date.now(),title:room,archive:{...archive,room}}));
+ }
+ h.d.setModelFavorite('testroom',true,true);
+ let clock=0;h.context.performance={now:()=>clock+=9};
+ h.advance(60000);await h.t.performScanThenReturn();
+ assert.equal(h.t.state().history.timestamps.length,2,'the scan commits before Library preparation');
+ assert.equal(h.d.automaticLibraryStatus('testroom').savedAt,null);
+ assert([...h.timers.values()].some(timer=>timer.ms===0));
+ h.runTimers(timer=>timer.ms===0);await h.drain();
+ assert.equal(h.d.automaticLibraryStatus('testroom').savedAt,null,'preparing a cold Library yields between records');
+ return prefix+'testroom';
+}
+
+async function drainCheckpoint(h) {
+ for (let i=0;i<5;i++) {h.runTimers(timer=>timer.ms===0);await h.drain();}
+}
+
+test('a scan prepares a cold Library in batches and uses current notes at the checkpoint',async()=>{
+ const h=fresh(),key=await queueColdCheckpoint(h);
+ const edited=JSON.parse(h.storage.get(key));edited.notes='Edited during preparation';h.storage.set(key,JSON.stringify(edited));
+ h.advance(1000);h.t.sample(5);
+ await drainCheckpoint(h);
+ const kept=records(h).find(entry=>entry.archive.room==='testroom');
+ assert.equal(kept.notes,edited.notes);
+ assert.equal(kept.archive.session.history.timestamps.length,3,'the keeper captures the newest committed data');
+ assert.equal(h.d.automaticLibraryStatus('testroom').error,'');
+});
+
+test('a deferred checkpoint honors revocation and yields to a synchronous Stop checkpoint',async()=>{
+ const revoked=fresh();const key=await queueColdCheckpoint(revoked), original=revoked.storage.get(key);
+ revoked.d.setModelFavorite('testroom',false);await drainCheckpoint(revoked);
+ assert.equal(revoked.storage.get(key),original);
+ assert.equal(records(revoked).find(entry=>entry.archive.room==='testroom').archive.session.history.timestamps.length,1);
+
+ const stale=fresh(), other=fresh(stale.storage);
+ const staleKey=await queueColdCheckpoint(stale), beforeReset=stale.storage.get(staleKey);
+ other.t.resetAllTracking();await drainCheckpoint(stale);
+ assert.equal(stale.storage.get(staleKey),beforeReset,'another tab’s Reset invalidates the pending checkpoint');
+
+ const stopped=fresh();await queueColdCheckpoint(stopped);
+ stopped.t.stopTracking('manual');
+ const saved=JSON.stringify(records(stopped));
+ assert(records(stopped).find(entry=>entry.archive.room==='testroom').archive.session.isStopped);
+ await drainCheckpoint(stopped);
+ assert.equal(JSON.stringify(records(stopped)),saved,'superseded preparation cannot write after Stop');
+});

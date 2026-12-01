@@ -254,6 +254,47 @@ window.chartFixture={renderAnalysisChart,buildLiveModelSeries};`, resolveDir: pa
         await page.fill('#tools-chart-line-search', 'model_59');
         assert.equal(await swatch(59).evaluate(node => node.style.borderTopStyle), 'dashed', 'a newest saved snapshot remains historical without ongoing tracking metadata');
         assert.equal(await line(59).evaluate(node => node.style.color), 'rgb(255, 105, 180)');
+        const cacheReads = await page.evaluate(() => {
+            chart.dispose(); const host = document.getElementById('view'); host.replaceChildren();
+            window.cacheReads = {stable: 0, changed: 0};
+            window.cacheSource = (name, extra = 0, immutable = true) => {
+                const times = Array.from({length: 201}, (_, index) => index * 5000);
+                const rawValues = times.map((_, index) => 10 + index % 20 + extra);
+                const values = new Proxy(immutable ? Object.freeze(rawValues) : rawValues, {get(target, key, receiver) {
+                    if (/^\d+$/.test(String(key))) cacheReads[name]++;
+                    return Reflect.get(target, key, receiver);
+                }});
+                const source = {times, values, breaks: times.map(() => false), timestamps: times.map(time => now + time)};
+                if (immutable) {Object.values(source).forEach(Object.freeze); Object.freeze(source);}
+                return source;
+            };
+            window.cacheSources = [cacheSource('stable'), cacheSource('changed')];
+            window.cacheConfig = {sourceIds: ['stable', 'changed'], rankTimes: [now, now - 1000], fitVisibleRange: true};
+            chart = chartFixture.renderAnalysisChart(host, cacheSources, ['stable', 'changed'], 1000000, 'Room audience', null, 'elapsed', cacheConfig);
+            cacheReads.stable = cacheReads.changed = 0;
+            cacheSources = [cacheSources[0], cacheSource('changed', 5)];
+            chart.update(cacheSources, 1000000, 'Room audience', 'elapsed', cacheConfig);
+            const changed = {...cacheReads}; cacheReads.stable = cacheReads.changed = 0;
+            chart.update(cacheSources.slice(), 1000000, 'Room audience', 'elapsed', cacheConfig);
+            const unchanged = {...cacheReads}; cacheReads.stable = cacheReads.changed = 0;
+            host.dataset.theme = 'bright'; chart.draw();
+            return {changed, unchanged, theme: {...cacheReads}};
+        });
+        assert(cacheReads.changed.stable <= 2, 'replacing one source retains the other reduced plot and fitted bounds');
+        assert(cacheReads.changed.changed > 200, 'the changed source is reduced afresh');
+        for (const kind of ['unchanged', 'theme']) assert(Object.values(cacheReads[kind]).every(reads => reads <= 2),
+            kind + ' redraw only reads exact inspected values, without rescanning immutable histories');
+        await page.evaluate(() => {cacheReads.stable = cacheReads.changed = 0;});
+        await page.click('#tools-chart-zoom-in');
+        assert(await page.evaluate(() => cacheReads.stable > 100), 'zoom invalidates reduced plots for its new geometry');
+        const mutableReads = await page.evaluate(() => {
+            cacheSources = [cacheSource('stable', 0, false), cacheSource('changed', 0, false)];
+            chart.update(cacheSources, 1000000, 'Room audience', 'elapsed', {...cacheConfig, fitVisibleRange: false});
+            cacheReads.stable = cacheReads.changed = 0; cacheSources[0].values[0] = 999;
+            chart.update(cacheSources.slice(), 1000000, 'Room audience', 'elapsed', {...cacheConfig, fitVisibleRange: false});
+            return {...cacheReads};
+        });
+        assert(mutableReads.stable > 100, 'mutable caller-owned series are never reused across updates');
         assert.deepEqual(errors, []); await page.close();
         console.log(engine + ': live/timeline real-date alignment, large comparisons, gray shadows and dynamic tracked/current styling with preserved pinned zoom/visibility passed');
     } finally {await browser.close();}
