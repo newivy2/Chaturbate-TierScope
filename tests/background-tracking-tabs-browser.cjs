@@ -20,7 +20,9 @@ const source=instrument(prepareSource(fs.readFileSync(path.join(__dirname,'../ti
   context.setDefaultTimeout(12000);
   await context.addInitScript(()=>{
    const prefix='test:gm:',handlers=new Map();let nextListener=0,intervalId=0;
-   Date.now=()=>Number(localStorage.getItem('test:now')||Date.UTC(2026,10,16,12));
+   // Jump across heartbeat intervals without freezing the shared request queue.
+   const wallTime=Date.now;
+   Date.now=()=>wallTime()+Number(localStorage.getItem('test:offset')||0);
    window.setInterval=()=>++intervalId;window.clearInterval=()=>{};
    const schedule=window.setTimeout.bind(window);
    window.setTimeout=(callback,ms,...args)=>schedule(ms>=60000?()=>{}:callback,ms,...args);
@@ -51,7 +53,7 @@ const source=instrument(prepareSource(fs.readFileSync(path.join(__dirname,'../ti
    await page.evaluate(()=>ViewerTracker.__backgroundTabs.setup());return page;
   };
   const alpha=await open('host_alpha'),beta=await open('host_beta');let clockPage=beta;
-  const advance=ms=>clockPage.evaluate(ms=>localStorage.setItem('test:now',String(Date.now()+ms)),ms);
+  const advance=ms=>clockPage.evaluate(ms=>localStorage.setItem('test:offset',String(Number(localStorage.getItem('test:offset')||0)+ms)),ms);
   const sources=page=>page.evaluate(()=>ViewerTracker.__backgroundTabs.sources().sources);
   const state=(page,room)=>page.evaluate(room=>ViewerTracker.__backgroundTabs.states().find(state=>state.room===room),room);
   const count=async(page,room,n)=>{

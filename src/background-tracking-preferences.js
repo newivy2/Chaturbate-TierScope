@@ -60,8 +60,11 @@ export function createBackgroundTrackingPreferences(effects) {
             } catch (_) {throw new Error('Background tracking settings could not be saved or restored. Refresh before retrying.');}
             throw error;
         }
-        try {effects.notice({version: 1, at: record.changedAt, revision: record.revision});} catch (_) { /* The periodic read also discovers changes. */ }
-        return {changed: true, choice: decode(raw, room)};
+        // The lifecycle decides when other tabs can act on this verified write.
+        function notify() {
+            try {effects.notice({version: 1, at: record.changedAt, revision: record.revision});} catch (_) { /* The periodic read also discovers changes. */ }
+        }
+        return {changed: true, choice: decode(raw, room), notify};
     }
     return {read, list, set};
 }

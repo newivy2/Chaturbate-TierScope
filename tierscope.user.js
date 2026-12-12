@@ -6846,11 +6846,13 @@ underlying system, so should run in the browser, Node, or Plask.
         }
         throw error;
       }
-      try {
-        effects.notice({ version: 1, at: record.changedAt, revision: record.revision });
-      } catch (_) {
+      function notify() {
+        try {
+          effects.notice({ version: 1, at: record.changedAt, revision: record.revision });
+        } catch (_) {
+        }
       }
-      return { changed: true, choice: decode(raw, room2) };
+      return { changed: true, choice: decode(raw, room2), notify };
     }
     return { read, list, set };
   }
@@ -7302,6 +7304,7 @@ underlying system, so should run in the browser, Node, or Plask.
       }
     }
     function changed() {
+      var _a;
       if (!running) return;
       for (const state of managerStates()) {
         if (!owned.has(state.room)) continue;
@@ -7311,6 +7314,7 @@ underlying system, so should run in the browser, Node, or Plask.
           try {
             const result = effects.preferences.set(state.room, false, claim.revision);
             if (result.choice) choices.set(state.room, result.choice);
+            (_a = result.notify) == null ? void 0 : _a.call(result);
           } catch (error) {
             failures.set(state.room, "Could not save automatic tracking stop: " + error.message);
           }
@@ -7347,9 +7351,8 @@ underlying system, so should run in the browser, Node, or Plask.
       records.clear();
       for (const record of stored) records.set(record.room, record);
     }
-    async function reconcile() {
-      if (!running) return;
-      if (pulse) return pulse;
+    async function reconcile(afterClaim) {
+      if (!running || pulse) return Promise.resolve(pulse).finally(afterClaim);
       const token = generation;
       const operation = Promise.resolve().then(async () => {
         if (!running || generation !== token) return;
@@ -7415,6 +7418,7 @@ underlying system, so should run in the browser, Node, or Plask.
       try {
         await operation;
       } finally {
+        afterClaim == null ? void 0 : afterClaim();
         if (pulse === operation) pulse = null;
       }
     }
@@ -7438,21 +7442,22 @@ underlying system, so should run in the browser, Node, or Plask.
       if (pulse) await pulse;
       const result = effects.preferences.set(room2, true);
       if (result.choice) choices.set(result.choice.room, result.choice);
-      await reconcile();
+      await reconcile(result.notify);
       return states().find((value) => {
         var _a;
         return value.room === ((_a = result.choice) == null ? void 0 : _a.room);
       }) || null;
     }
     function stop(room2, options = {}) {
-      var _a;
+      var _a, _b;
       if (!room2) {
         for (const state of states()) if (state.active) stop(state.room, options);
         return states();
       }
       const result = effects.preferences.set(room2, false);
       if (result.choice) choices.set(result.choice.room, result.choice);
-      const normalized = ((_a = result.choice) == null ? void 0 : _a.room) || room2;
+      (_a = result.notify) == null ? void 0 : _a.call(result);
+      const normalized = ((_b = result.choice) == null ? void 0 : _b.room) || room2;
       drop(normalized, true);
       emit();
       return states().find((value) => value.room === normalized) || null;

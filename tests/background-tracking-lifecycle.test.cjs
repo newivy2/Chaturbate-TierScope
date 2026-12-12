@@ -9,7 +9,8 @@ async function world(options={}){
  const notify=()=>{if(!options.notices)return;noticeDepth++;maxNoticeDepth=Math.max(maxNoticeDepth,noticeDepth);
   try{if(noticeDepth>10)throw Error('Nested storage-notice recursion');for(const changed of [...subscribers])changed();}finally{noticeDepth--;}};
  const prefs=createBackgroundTrackingPreferences({get:(key,fallback)=>data.has(key)?data.get(key):fallback,set:(key,value)=>data.set(key,value),
-  remove:key=>data.delete(key),list:()=>[...data.keys()],now:()=>at,id:()=>String(++sequence),notice:notify});
+  remove:key=>data.delete(key),list:()=>[...data.keys()],now:()=>at,id:()=>String(++sequence),
+  notice:notice=>{options.onPreferenceNotice?.(notice);notify();}});
  const lock=(name,fn)=>{const result=chain.then(async()=>{if(lockHook){const hook=lockHook;lockHook=null;await hook();}return fn();});chain=result.catch(()=>{});return result;};
  function client(owner){
   let ownership=()=>null,timer=0;const timers=new Map();
@@ -50,6 +51,26 @@ test('an immediate start claims without waiting for the next heartbeat and concu
  const source=b.lifecycle.sources().sources.find(source=>source.room==='first_room');
  assert.equal(b.lifecycle.archive(source).session.history.timestamps.length,1);
  w.close();
+});
+
+test('Start announces a room after its first claim, while a follower Stop is announced immediately',async()=>{
+ const notices=[],w=await world({notices:true,onPreferenceNotice:notice=>notices.push(notice.revision)});
+ const a=w.client('a'),b=w.client('b');
+ b.lifecycle.initialize();a.lifecycle.initialize();
+ await Promise.all([a.lifecycle.reconcile(),b.lifecycle.reconcile()]);
+ const gate=w.holdNextLease(),starting=a.lifecycle.start('target_room');
+ await gate.waiting;
+ const revision=w.prefs.read('target_room').revision;
+ assert.deepEqual(notices,[],'the follower must not be invited to contend for the pending claim');
+ gate.release();await starting;
+ assert.deepEqual(notices,[revision]);
+ await b.lifecycle.reconcile();
+ assert.equal(JSON.parse(w.shared.get('tierscope:background-owner:v1:target_room')).owner,'a');
+ b.lifecycle.stop('target_room');
+ assert.deepEqual(notices,[revision,w.prefs.read('target_room').revision]);
+ await a.lifecycle.reconcile();
+ assert.equal(w.shared.has('tierscope:background-owner:v1:target_room'),false);
+ assert.equal(a.lifecycle.states().some(state=>state.active),false);w.close();
 });
 
 test('shutdown keeps opted-in names and recovery, then a surviving tab resumes with a gap and the same session identity',async()=>{

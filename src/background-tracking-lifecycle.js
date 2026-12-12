@@ -118,6 +118,7 @@ export function createBackgroundTrackingLifecycle(effects) {
                 try {
                     const result = effects.preferences.set(state.room, false, claim.revision);
                     if (result.choice) choices.set(state.room, result.choice);
+                    result.notify?.();
                 } catch (error) {failures.set(state.room, 'Could not save automatic tracking stop: ' + error.message);}
             }
         }
@@ -145,9 +146,8 @@ export function createBackgroundTrackingLifecycle(effects) {
         records.clear();
         for (const record of stored) records.set(record.room, record);
     }
-    async function reconcile() {
-        if (!running) return;
-        if (pulse) return pulse;
+    async function reconcile(afterClaim) {
+        if (!running || pulse) return Promise.resolve(pulse).finally(afterClaim);
         const token = generation;
         // Install the in-flight marker before any storage reads, manager stops
         // or checkpoint notices can synchronously re-enter this function.
@@ -195,7 +195,11 @@ export function createBackgroundTrackingLifecycle(effects) {
             } finally {emit();}
         });
         pulse = operation;
-        try {await operation;} finally {if (pulse === operation) pulse = null;}
+        try {await operation;} finally {
+            // Coalesce our own synchronous notice with this completed pulse.
+            afterClaim?.();
+            if (pulse === operation) pulse = null;
+        }
     }
     function initialize() {
         if (running) return;
@@ -213,7 +217,9 @@ export function createBackgroundTrackingLifecycle(effects) {
         if (pulse) await pulse;
         const result = effects.preferences.set(room, true);
         if (result.choice) choices.set(result.choice.room, result.choice);
-        await reconcile();
+        // Give this tab the first claim before waking followers. Otherwise a
+        // second tab can race to scan while the lease write is propagating.
+        await reconcile(result.notify);
         return states().find(value => value.room === result.choice?.room) || null;
     }
     function stop(room, options = {}) {
@@ -223,6 +229,7 @@ export function createBackgroundTrackingLifecycle(effects) {
         }
         const result = effects.preferences.set(room, false);
         if (result.choice) choices.set(result.choice.room, result.choice);
+        result.notify?.();
         const normalized = result.choice?.room || room;
         drop(normalized, true); emit();
         return states().find(value => value.room === normalized) || null;
