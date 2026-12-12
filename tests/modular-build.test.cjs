@@ -15,6 +15,9 @@ const modules = fs.readdirSync(path.join(root, 'src')).filter(file => file.endsW
 // Deliberate fixes and features have behavioral coverage; keep the original baseline
 // untouched so every other function still proves the extraction preserved it.
 const reviewedChanges = new Set([
+  'scheduleInit', // Scheduled initialization waits for a stable room. See room-ownership.test.cjs.
+  'createGifSurface', 'drawGifSparkline', 'drawGifSummary', // Indexed pixels only. See gif.test.cjs.
+  'normalizeStoredSession', // Restrict imported highs to aggregate fields. See recovery-integrity.test.cjs.
   // Offline/transport classification: connection-recovery unit and native browser fixtures.
   'acquireAPISnapshot', 'recordRequestFailure', 'requestPolicyMessage',
   'parseGetChatUserListResponse', // optional numeric header: acquisition-csv and paired browser fixtures
@@ -87,6 +90,9 @@ for (const file of ['user-list-data.js', 'background-comparison.js', 'background
 featureModules.add('library-chart-only-view.js'); featureModules.add('library-appearance.js'); featureModules.add('connection-status.js'); featureModules.add('request-policy-data.js'); featureModules.add('request-coordination.js');
 for (const file of ['live-model-data.js', 'live-model-sources.js', 'live-model-chart-data.js', 'live-model-comparison.js', 'recent-comparison-data.js', 'recent-comparison.js']) featureModules.add(file);
 featureModules.add('chart-ranges.js');
+featureModules.add('analysis-selection.js');
+addedFunctions.add('isRoomSessionCurrent');
+addedFunctions.add('readRequestStatus');
 featureModules.add('saved-comparison-analysis.js');
 addedFunctions.add('effectiveRequestDeadline'); addedFunctions.add('initializeConnectionRecovery'); addedFunctions.add('shareResponseWait'); addedFunctions.add('requestFailureExplanation');
 
@@ -148,7 +154,8 @@ test('runtime initialization preserves preference loading and startup order', ()
   assert.equal(showBinding.expression.arguments[0].value, 'pageshow');
   const resume = showBinding.expression.arguments[1].body.body[0];
   assert.equal(resume.test.property.name, 'persisted');
-  assert.equal(resume.consequent.expression.callee.name, 'initializeLiveModelSources');
+  assert.equal(resume.consequent.body[0].expression.callee.name, 'initializeLiveModelSources');
+  assert.equal(resume.consequent.body[1].block.body[0].expression.callee.name, 'initializeBackgroundTracking');
   const offlineDefault = body.find(n => n.expression?.left?.property?.name === 'connectionOffline');
   const recoveryDefault = body.find(n => n.expression?.left?.property?.name === 'connectionRecoveryAt');
   const storedPolicyDefault = body.find(n => n.expression?.left?.property?.name === 'requestPolicyStorageRevision');

@@ -46,13 +46,19 @@ export function beginAcquisition(url, room, policy, now, stopped) {
     return Object.freeze({epoch: ++acquisitionState.scanEpoch, generation: acquisitionState.initGuard, url, room,
         policyRevision: policy.revision, policyStorageRevision: acquisitionState.requestPolicyStorageRevision});
 }
-/** @param {AcquisitionContext} context @param {string} url */
-export function acquisitionContextIsCurrent(context, url) {
-    return context.epoch === acquisitionState.scanEpoch && context.generation === acquisitionState.initGuard && context.url === url;
+/** @param {AcquisitionContext} context */
+function ownsAcquisition(context) {
+    return context.epoch === acquisitionState.scanEpoch && context.generation === acquisitionState.initGuard;
 }
 /** @param {AcquisitionContext} context @param {string} url */
-export function finishAcquisition(context, url) {
-    if (!acquisitionContextIsCurrent(context, url)) return false;
+export function acquisitionContextIsCurrent(context, url) {
+    return ownsAcquisition(context) && context.url === url;
+}
+// A changed URL invalidates the result, but the request must still release
+// its own busy flag if the address reverts before the next navigation poll.
+/** @param {AcquisitionContext} context */
+export function finishAcquisition(context) {
+    if (!acquisitionState.isScanning || !ownsAcquisition(context)) return false;
     acquisitionState.isScanning = false;
     acquisitionState.isWaitingForRequest = false;
     acquisitionState.connectionRecoveryAt = 0;

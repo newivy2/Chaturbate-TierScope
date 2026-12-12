@@ -119,6 +119,21 @@ const source=prepareSource(fs.readFileSync(path.join(__dirname,'../tierscope.use
  await scan(50);assert(await page.locator('#tools-follow-live').isChecked());assert.deepEqual(await samples(),['1']);
  await scan(60);const covered=await page.locator('#tools-summary-table tbody tr').nth(2).textContent(),mean=await page.locator('#tools-audience-table tbody tr').first().locator('td').first().textContent();
  await scan(80,600000);assert.deepEqual(await samples(),['3']);assert.equal(await page.locator('#tools-summary-table tbody tr').nth(2).textContent(),covered);assert.equal(await page.locator('#tools-audience-table tbody tr').first().locator('td').first().textContent(),mean,'new gap does not add viewer-time to the average');
+ // Selecting an automatically kept session follows its verified replacement. Export needs explicit consent.
+ await page.evaluate(()=>ViewerTracker.__follow.forceSave());await nav('library');
+ await page.locator('#tools-sessions-book').evaluate(e=>e.open=true);
+ if(await page.locator('#tools-folder-live_model').count())await page.click('#tools-folder-live_model');
+ const row=page.locator('[data-library-id]').first(),selected=row.locator('input[type=checkbox]');
+ const oldId=await row.getAttribute('data-library-id');await selected.check();
+ await scan(90);await page.evaluate(()=>ViewerTracker.__follow.forceSave());await page.click('#tools-refresh-library');
+ assert.notEqual(await row.getAttribute('data-library-id'),oldId);
+ assert(await selected.isChecked());assert.match(await page.locator('#tools-library-selected').textContent(),/1 selected.*1 updated/);
+ let exported=0,prompt='';page.on('download',()=>{exported++;});
+ page.once('dialog',d=>{prompt=d.message();d.dismiss();});await page.click('#tools-export-selected');
+ assert.match(prompt,/updated/i);assert.equal(exported,0);
+ page.once('dialog',d=>d.accept());const download=page.waitForEvent('download');await page.click('#tools-export-selected');
+ assert.equal(JSON.parse(fs.readFileSync(await(await download).path(),'utf8')).library[0].archive.session.history.timestamps.length,4);
+ await selected.uncheck();await selected.check();assert.equal(await page.locator('#tools-library-selected').textContent(),'1 selected');
  await page.evaluate(()=>{window.history.pushState({},'', '/next_model/');ViewerTracker.__follow.checkUrlChange();});assert.equal(await page.locator('#tierscope-session-tools').count(),0);
  assert.deepEqual(errors,[]);console.log('PASS Follow live in Summary, unrestricted thirty-one-session Compare and Model History; paged controls/reports, freeze/catch-up, thresholds, Auto lineage, storage failure, replay, favorite revocation, Reset/navigation, themes and layout');
  }finally{await browser.close();}

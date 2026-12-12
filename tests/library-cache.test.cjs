@@ -74,3 +74,70 @@ test('oversized raw records are readable but cannot consume the entire cache bud
  const calls=h.d.countValidations();assert.equal(reader.read().count,2);assert.equal(calls(),2);
  assert.equal(reader.read().count,2);assert.equal(calls(),3,'oversized record is not retained');
 });
+
+test('Last 24h refreshes validate only changed or newly relevant records beyond the Library cache', () => {
+ const h = fresh(), reader = h.d.createLibraryReader(), one = seed(h);
+ const day = 86400000, at = h.context.Date.now(), calls = h.d.countValidations();
+ for (let i = 1; i <= 500; i++) {
+  const record = JSON.parse(one.raw);
+  record.archive.room = 'model_' + i;
+  h.storage.set('tierscope:library:v1:extra' + i, JSON.stringify(record));
+ }
+ assert.equal(reader.readRecent(at + day + 1, day).entries.length, 0);
+ assert.equal(calls(), 501);
+ for (let i = 1; i <= 5; i++) {
+  assert.equal(reader.readRecent(at + day + 1 + i * 10000, day).entries.length, 0);
+ }
+ assert.equal(calls(), 501, 'unchanged expired sessions are not decoded again');
+ const rewound = reader.readRecent(at + day, day);
+ assert.equal(rewound.entries.length, 501, 'the cutoff is inclusive even after a clock correction');
+ const first = rewound.entries[0];
+ assert(Object.isFrozen(first.archive.session.history.total));
+ assert.equal(reader.readRecent(at, day).entries[0].archive, first.archive);
+ assert.equal(calls(), 1002);
+ h.storage.set(one.key, JSON.stringify({...JSON.parse(one.raw), title:'Renamed'}));
+ assert.equal(reader.readRecent(at, day).entries.find(e => e.id === 'one').title, 'Renamed');
+ assert.equal(calls(), 1003, 'only the changed value was validated');
+ reader.clear();
+ assert.equal(reader.readRecent(at, day).entries.length, 501);
+ assert.equal(calls(), 1504);
+});
+
+test('a partial Last 24h read retains only the failing source and continues accepting additions and deletions', () => {
+ const h = fresh(), first = seed(h), second = seed(h, 'two'), reader = h.d.createLibraryReader();
+ const read = () => reader.readRecent(h.context.Date.now(), 86400000);
+ const initial = read(), original = initial.entries.find(entry => entry.id === 'one');
+ const get = h.context.GM_getValue;
+ h.context.GM_getValue = (key, fallback) => {
+  if (key === first.key) throw Error('unavailable');
+  return get(key, fallback);
+ };
+ h.storage.delete(second.key);
+ seed(h, 'three');
+ const partial = read();
+ assert.equal(partial.errors, 1);
+ assert.equal(partial.retained, 1);
+ assert.equal(partial.entries.length, 2);
+ assert.equal(partial.entries.find(entry => entry.id === 'one').archive, original.archive);
+ assert(partial.entries.some(entry => entry.id === 'three'));
+ assert.equal(reader.read().entries.length, 1, 'the editable Library never substitutes a previous value');
+ h.context.GM_getValue = get;
+ h.storage.set(first.key, '{bad');
+ assert.equal(read().retained, 1);
+ h.storage.delete(first.key);
+ const recovered = read();
+ assert.equal(recovered.errors, 0);
+ assert.equal(recovered.entries.length, 1);
+ assert.equal(recovered.entries[0].id, 'three');
+});
+
+test('Last 24h groups compatible copies before filtering and rechecks future timestamps', () => {
+ const h = fresh(), first = seed(h), reader = h.d.createLibraryReader();
+ h.storage.set('tierscope:library:v1:copy', first.raw);
+ const now = h.context.Date.now(), day = 86400000;
+ assert.equal(reader.readRecent(now - day, day).entries.length, 0);
+ const [entry] = reader.readRecent(now, day).entries;
+ assert.equal(entry.records.length, 2);
+ h.storage.delete(first.key);
+ assert.equal(reader.readRecent(now, day).entries[0].id, 'copy');
+});

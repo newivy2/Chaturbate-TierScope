@@ -1,4 +1,4 @@
-# API pacing — 3.29.0
+# API pacing
 
 TierScope checks a same-origin API cooldown before starting a scan and again while waiting for a request slot. **API cooldown** means requests are temporarily deferred. An existing TierScope HTTP 429 restriction continues to show **Rate limited**.
 
@@ -9,6 +9,8 @@ The parser accepts both the single numeric header and the optional second numeri
 Server waits survive reloads and Reset. A successful older scan does not erase a newer deadline. Expired deadlines allow normal scanning to resume; connection failures retain the separate short recovery rules. A cancelled queued scan records no sample or retry failure and does not click the Users tab.
 
 The timing adapter uses browser Web Locks and a three-second minimum request slot once origin pacing has been enabled. Pacing remains enabled through long cooldowns, including when background work is paused or closed. Normal TierScope scan intervals remain unchanged. Only versioned timing records are written to site-local storage; these records contain no room names, viewers, recordings, cookies or credentials. Browser profiles and origins have independent timing state. If site-local storage or Web Locks is unavailable, cross-tab coordination is best effort and TierScope retains its own retry protections. Timing records are visible to the website and are not a security boundary.
+
+**Compare without watching** tracks ownership separately. The beta stores each room’s 90-second lease in userscript storage shared across matched hosts. The same-origin Web Lock uses a random tracking revision so its name does not disclose the room. The owner checks the lease before requesting data and before accepting a response. Browsers provide no shared Web Lock across origins, so simultaneous claims on different hosts still depend on how quickly the userscript manager synchronizes writes. Refresh older tabs after upgrading. Legacy site-local ownership records can contain room names and are removed on that origin after expiry.
 
 In 3.29.0, TierScope scans take the next available slot ahead of queued background requests. Several waiting room tabs take turns in arrival order. A request that has already started finishes normally; priority never bypasses the three-second gap or a server cooldown. Background work resumes when no room scan is waiting, so many active room tabs can delay it.
 

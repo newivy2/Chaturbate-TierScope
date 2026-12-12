@@ -1,26 +1,22 @@
 import { buildChartPlot } from './chart-view.js';
 import { getHistoryBreaks } from './history-data.js';
 import { createPlaybackSnapshot, isPlaybackCurrent } from './playback-data.js';
+import { roomTotalSeries } from './room-total-series.js';
 import { runtime } from './runtime.js';
 import { validateSessionFile } from './session-file-format.js';
 import { formatElapsedTime, getModelName, log } from './utils.js';
 import { GifWriter } from 'omggif';
 
-export function createGifSurface(palette) {
-    var canvas = document.createElement('canvas');
-    canvas.width = runtime.GIF_WIDTH; canvas.height = runtime.GIF_HEIGHT;
-    var ctx = canvas.getContext('2d', { alpha: false });
-    if (!ctx) throw new Error('Canvas is unavailable.');
+export function createGifSurface() {
+    // GifWriter reads these palette indices directly. Reuse the buffer for
+    // every frame, including the background that replaces the previous one.
     var pixels = new Uint8Array(runtime.GIF_WIDTH * runtime.GIF_HEIGHT);
-    var colors = palette.map(function(color) { return '#' + color.toString(16).padStart(6, '0'); });
     function rect(x, y, width, height, color) {
         x = Math.round(x); y = Math.round(y);
         width = Math.round(width); height = Math.round(height);
         var left = Math.max(0, x), top = Math.max(0, y);
         var right = Math.min(runtime.GIF_WIDTH, x + width), bottom = Math.min(runtime.GIF_HEIGHT, y + height);
         if (right <= left || bottom <= top) return;
-        ctx.fillStyle = colors[color];
-        ctx.fillRect(left, top, right - left, bottom - top);
         for (var row = top; row < bottom; row++) {
             pixels.fill(color, row * runtime.GIF_WIDTH + left, row * runtime.GIF_WIDTH + right);
         }
@@ -40,7 +36,7 @@ export function createGifSurface(palette) {
             }
         }
     }
-    return { canvas: canvas, pixels: pixels, rect: rect, text: text };
+    return { pixels: pixels, rect: rect, text: text };
 }
 
 export function gifCount(value) {
@@ -72,11 +68,8 @@ export function drawGifSparkline(surface, values, lastIndex, color, bounds, time
     // Reserve space for the two-pixel stroke at the right and bottom edges.
     var left = bounds.left, top = bounds.top;
     var plotWidth = bounds.width - 2, plotHeight = bounds.height - 2;
-    var minimum = values[0], maximum = values[0];
-    for (var i = 1; i <= lastIndex; i++) {
-        minimum = Math.min(minimum, values[i]);
-        maximum = Math.max(maximum, values[i]);
-    }
+    var plot = buildChartPlot(values, times || values.map(function(_, i) { return i; }), breaks || [], plotWidth, lastIndex);
+    var minimum = plot.min, maximum = plot.max;
     var range = maximum - minimum || 1;
     function y(value) { return maximum === minimum ? top + Math.round(plotHeight / 2) : top + plotHeight - Math.round((value - minimum) / range * plotHeight); }
     function line(x0, y0, x1, y1, strokeColor, dashed) {
@@ -94,7 +87,6 @@ export function drawGifSparkline(surface, values, lastIndex, color, bounds, time
             step++;
         }
     }
-    var plot = buildChartPlot(values, times || values.map(function(_, i) { return i; }), breaks || [], plotWidth, lastIndex);
     // Paint connectors first, so real observations keep their tier color.
     for (var p = 1; p < plot.points.length; p++) {
         if (!plot.points[p].move) continue;
@@ -142,8 +134,7 @@ export function drawGifSummary(surface, snapshot, index, tiers) {
     var totalsStart = rowStart + tiers.length * rowStep;
     surface.rect(margin, totalsStart, runtime.GIF_WIDTH - margin * 2, 2, 1);
     totalsStart += groupGap;
-    var roomTotals = data.total.map(function(value, i) { return value + data.anonymous[i]; });
-    drawRow('TOTAL', roomTotals, totalsStart, 1);
+    drawRow('TOTAL', roomTotalSeries(data), totalsStart, 1);
     drawRow('WITH TOKENS', data.withTokens, totalsStart + rowStep, 10);
     drawRow('REGISTERED', data.total, totalsStart + rowStep * 2, 1);
     drawRow('ANONYMOUS', data.anonymous, totalsStart + rowStep * 3, 11);
@@ -188,7 +179,7 @@ export async function generateGifFromHistory(recording) {
         palette.push(0xe89b45); // Dashed missing-interval connectors (index 12).
         // GIF color-table lengths must be powers of two. Unused slots stay dark.
         while ((palette.length & (palette.length - 1)) !== 0) palette.push(palette[0]);
-        var surface = createGifSurface(palette);
+        var surface = createGifSurface();
         var frameCount = Math.min(runtime.GIF_MAX_FRAMES, snapshot.timeline.length);
         // Grow only the compressed output. Reserve conservative worst-case LZW
         // space before addFrame: <2 bytes/pixel plus block/header overhead.

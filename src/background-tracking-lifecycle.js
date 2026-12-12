@@ -12,38 +12,64 @@ const LEASE_PREFIX = 'tierscope:background-owner:v1:', LEASE_MS = 90000, PULSE_M
 // Only the short claim/read-back is locked. A tab never holds the request queue
 // lock while waiting for a network response or while its timers are suspended.
 export function createBackgroundTrackingLeases(effects) {
-    function read(room) {
-        const raw = effects.get(LEASE_PREFIX + room);
-        if (raw === null) return null;
+    function decode(room, raw) {
+        if (raw === null || raw === undefined) return null;
         const value = JSON.parse(raw);
         if (!value || value.version !== 1 || value.room !== room ||
             ![value.owner, value.token, value.revision].every(id => typeof id === 'string' && /^[a-z0-9-]{1,160}$/i.test(id)) ||
             !Number.isSafeInteger(value.until) || value.until < 0 || value.until > 8640000000000000) throw new Error('Invalid tracking lease.');
         return value;
     }
+    function read(room) {return decode(room, effects.get(LEASE_PREFIX + room));}
+    function cleanup() {
+        // The previous version left room names in site storage. Remove only
+        // expired, verified leases. An old open tab can still own an active one.
+        for (const store of [effects, effects.legacy]) {
+            if (!store?.list) continue;
+            let keys;
+            try {keys = store.list();} catch (_) {continue;}
+            for (const key of keys) {
+                if (!key.startsWith(LEASE_PREFIX)) continue;
+                try {
+                    const raw = store.get(key), value = decode(key.slice(LEASE_PREFIX.length), raw);
+                    if (value && value.until <= effects.now() && store.get(key) === raw) store.remove(key);
+                } catch (_) { /* Keep unreadable entries. */ }
+            }
+        }
+    }
     function owns(room, token) {
         try {const value = read(room); return !!value && value.owner === effects.owner && value.token === token && value.until > effects.now();}
         catch (_) {return false;}
     }
-    async function claim(room, revision, previousToken) {
+    async function claim(room, revision, previousToken, current = () => true) {
         const operation = () => {
             try {
-                const before = read(room), at = effects.now();
+                if (!current()) return null;
+                const key = LEASE_PREFIX + room, raw = effects.get(key);
+                const before = decode(room, raw), at = effects.now();
                 if (before && before.until > at && !(before.owner === effects.owner && before.token === previousToken && before.revision === revision)) return null;
+                if (effects.legacy && !previousToken) {
+                    try {if (decode(room, effects.legacy.get(LEASE_PREFIX + room))?.until > at) return null;}
+                    catch (_) { /* Site storage may be blocked. Keep using the private lease. */ }
+                }
                 const token = before && before.owner === effects.owner && before.token === previousToken && before.revision === revision ? previousToken : effects.id();
-                const value = {version: 1, room, owner: effects.owner, revision, token, until: at + LEASE_MS};
-                effects.set(LEASE_PREFIX + room, JSON.stringify(value));
-                const written = read(room);
-                return written?.token === token && written.owner === effects.owner && written.revision === revision ? token : null;
+                const next = JSON.stringify({version: 1, room, owner: effects.owner, revision, token, until: at + LEASE_MS});
+                if (effects.get(key) !== raw) return null;
+                effects.set(key, next);
+                return effects.get(key) === next ? token : null;
             } catch (_) {return null;}
         };
-        try {return await effects.lock(LEASE_PREFIX + room, operation);} catch (_) {return null;}
+        // Web Lock names are visible to the host page. The choice revision
+        // is random, and only the private userscript store needs the room name.
+        try {return await effects.lock(LEASE_PREFIX + revision, operation);} catch (_) {return null;}
     }
     function release(room, token) {
-        try {const value = read(room); if (value?.owner === effects.owner && value.token === token) effects.remove(LEASE_PREFIX + room);}
-        catch (_) { /* An abandoned lease expires; it never permits this owner to keep polling. */ }
+        try {
+            const key = LEASE_PREFIX + room, raw = effects.get(key), value = decode(room, raw);
+            if (value?.owner === effects.owner && value.token === token && effects.get(key) === raw) effects.remove(key);
+        } catch (_) { /* An abandoned lease expires; it never permits this owner to keep polling. */ }
     }
-    return {claim, owns, release};
+    return {claim, owns, release, cleanup};
 }
 
 export function createBackgroundTrackingLifecycle(effects) {
@@ -59,6 +85,11 @@ export function createBackgroundTrackingLifecycle(effects) {
         try {const choice = effects.preferences.read(room); return choice?.active && choice.revision === claim.revision ? claim.token : null;}
         catch (_) {return null;}
     }
+    function reportKeep(room, result) {
+        if (!result?.error) {libraryFailures.delete(room); return;}
+        const message = result.saved ? 'Favorite saved. Unable to confirm Auto status. ' : 'Favorite Library keep pending: ';
+        libraryFailures.set(room, message + result.error);
+    }
     function checkpoint(room) {
         const claim = owned.get(room);
         if (!claim || !effects.leases.owns(room, claim.token)) return;
@@ -73,9 +104,7 @@ export function createBackgroundTrackingLifecycle(effects) {
             if (!result.saved) throw new Error(result.error || 'Recovery checkpoint could not be saved.');
             claim.savedSignature = signature;
             records.set(room, {room, archive, source, state, savedAt: effects.now()});
-            const libraryError = result.library?.error;
-            if (libraryError) libraryFailures.set(room, 'Favorite Library keep pending: ' + libraryError);
-            else libraryFailures.delete(room);
+            reportKeep(room, result.library);
             failures.delete(room);
         } catch (error) {failures.set(room, 'Recovery save pending: ' + error.message);}
     }
@@ -105,12 +134,15 @@ export function createBackgroundTrackingLifecycle(effects) {
     }
     function readStored() {
         const at = effects.now();
+        let stored;
         if (effects.recordings.cleanup && (cleanupAt === null || at < cleanupAt || at - cleanupAt >= 300000)) {
             cleanupAt = at;
-            try {effects.recordings.cleanup();} catch (_) { /* Retention maintenance must not prevent valid live tracking. */ }
+            effects.leases.cleanup?.();
+            try {stored = effects.recordings.cleanup()?.records;} catch (_) { /* Retention maintenance must not prevent valid live tracking. */ }
         }
         const result = effects.preferences.list(); choices = result.choices; notice = result.error || '';
-        const stored = effects.recordings.list(); records.clear();
+        stored ??= effects.recordings.list();
+        records.clear();
         for (const record of stored) records.set(record.room, record);
     }
     async function reconcile() {
@@ -132,8 +164,8 @@ export function createBackgroundTrackingLifecycle(effects) {
                     let lease = null;
                     try {
                         const previous = owned.get(room);
-                        lease = await effects.leases.claim(room, choice.revision, previous?.token);
-                        if (!running || generation !== token) {if (lease) effects.leases.release(room, lease); break;}
+                        lease = await effects.leases.claim(room, choice.revision, previous?.token, () => running && generation === token);
+                        if (!running || generation !== token) {if (lease) effects.leases.release(room, lease); return;}
                         const latest = effects.preferences.read(room);
                         if (!latest?.active || latest.revision !== choice.revision) {if (lease) effects.leases.release(room, lease); continue;}
                         if (!lease) {if (previous) drop(room, false); continue;}
@@ -153,12 +185,9 @@ export function createBackgroundTrackingLifecycle(effects) {
                 for (const room of owned.keys()) checkpoint(room);
                 // A stopped or recovered favorite can still have a pending
                 // Library write. Retrying that write must not renew recovery TTL.
-                if (effects.recordings.retryFavorite) for (const room of records.keys()) {
-                    try {
-                        const result = effects.recordings.retryFavorite(room);
-                        if (result.error) libraryFailures.set(room, 'Favorite Library keep pending: ' + result.error);
-                        else libraryFailures.delete(room);
-                    } catch (error) {libraryFailures.set(room, 'Favorite Library keep pending: ' + error.message);}
+                if (effects.recordings.retryFavorite) for (const [room, record] of records) {
+                    try {reportKeep(room, effects.recordings.retryFavorite(room, record));}
+                    catch (error) {reportKeep(room, {error: error.message});}
                 }
             } catch (error) {
                 notice = 'Background tracking settings are unavailable: ' + error.message;
@@ -237,7 +266,7 @@ export function createBackgroundTrackingLifecycle(effects) {
     function shutdown() {
         if (!running) return;
         for (const room of [...owned.keys()]) drop(room, true);
-        running = false; generation++;
+        running = false; generation++; pulse = null;
         if (timer !== null) effects.clearInterval(timer); timer = null;
         if (unsubscribeManager) unsubscribeManager(); unsubscribeManager = null;
         if (unsubscribeChoices) unsubscribeChoices(); unsubscribeChoices = null;
@@ -250,7 +279,10 @@ export function createBackgroundTrackingLifecycle(effects) {
 const owner = makeStorageId();
 const leases = createBackgroundTrackingLeases({
     owner, now: () => Date.now(), id: makeStorageId,
-    get: key => window.localStorage.getItem(key), set: (key, value) => window.localStorage.setItem(key, value), remove: key => window.localStorage.removeItem(key),
+    // All matched origins share the same GM storage as recovery recordings.
+    get: key => GM_getValue(key, null), set: (key, value) => GM_setValue(key, value), remove: key => GM_deleteValue(key),
+    list: () => GM_listValues(),
+    legacy: {get: key => window.localStorage.getItem(key), remove: key => window.localStorage.removeItem(key), list: () => Object.keys(window.localStorage)},
     lock: (key, action) => window.navigator?.locks?.request ? window.navigator.locks.request(key, action) : Promise.resolve(action())
 });
 const tracking = createBackgroundTrackingLifecycle({

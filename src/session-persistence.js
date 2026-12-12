@@ -3,7 +3,7 @@ import { keepFavoriteSession } from './automatic-library.js';
 import { readAllTimeHighs, sessionAllTimeHighs, storeAllTimeHighs } from './highs-store.js';
 import { clearRestoredSessionFrame, prepareSessionHighsForSave, restoreLiveSession } from './live-session.js';
 import { restoreTrendPreferences } from './panel-preferences.js';
-import { publishLiveModelSource } from './live-model-sources.js';
+import { bindRestoredLiveModel, publishLiveModelSource } from './live-model-sources.js';
 import { createPlaybackSnapshot, getPlaybackFrame } from './playback-data.js';
 import { updateAcquisitionStatus } from './presentation-status.js';
 import { refreshPanelOptions } from './presentation.js';
@@ -91,14 +91,20 @@ export function loadSession(model) {
     if (!model || model === 'unknown') return false;
     leavePlayback(false);
     var key = getStorageKey(model);
+    // Do not grant the new room write access until its reset generation is known.
+    runtime.activeSessionStorageKey = null;
+    runtime.activeRoomEpoch = null;
+    const epoch = getRoomEpoch(key);
+    if (typeof epoch !== 'string' || !/^[a-z0-9-]{1,160}$/i.test(epoch)) throw new Error('Invalid room reset identifier.');
+    runtime.activeRoomEpoch = epoch;
     runtime.activeSessionStorageKey = key;
-    runtime.activeRoomEpoch = getRoomEpoch(key);
     runtime.sessionStorageNotice = '';
     var allTime = readAllTimeHighs(model);
     var saved = inspectStoredSession(model, true);
     if (saved.protected || !saved.data) return false;
     var age = Date.now() - saved.data.timestamp;
     restoreSessionState(saved.data);
+    bindRestoredLiveModel(model, saved.recordKey, saved.data.timestamp);
     // Bootstrap once from available, validated local session highs. A
     // deliberate ATH clear changes the epoch and disables this bootstrap.
     if (!allTime.error && allTime.epoch === 'initial' && !allTime.keys.length && saved.data.history.timestamps.length) {

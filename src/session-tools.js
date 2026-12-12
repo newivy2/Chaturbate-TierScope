@@ -1,3 +1,4 @@
+import { createAnalysisSelection, restoreAnalysisChartState } from './analysis-selection.js';
 import { createAnalysisFollower } from './analysis-follow.js';
 import { getPersistentBackgroundComparisonStates, initializeBackgroundTracking, readPersistentBackgroundComparisonSources, startPersistentBackgroundComparison, stopPersistentBackgroundComparison, subscribePersistentBackgroundComparison } from './background-tracking-lifecycle.js';
 import { clearComparisonDismissalsForRoom, dismissComparisonSources, isComparisonDismissed, subscribeComparisonDismissals } from './comparison-dismissals.js';
@@ -45,7 +46,7 @@ import { ANALYSIS_METRICS, analysisSeries, averageAnalysisThresholds, parseAnaly
 import { captureSessionFile, captureLiveSessionFile } from './session-capture.js';
 import { validateSessionFile } from './session-file-format.js';
 import { getSessionSaveState } from './session-health.js';
-import { LIBRARY_PREFIX, compareLibrarySessions, createLibraryReader, keepSessionInLibrary, removeLibrarySession, renameLibrarySession, updateLibraryMetadata } from './session-library.js';
+import { LIBRARY_PREFIX, compareLibrarySessions, createLibraryReader, keepSessionInLibrary, removeLibrarySession, removeMalformedLibraryRecords, renameLibrarySession, updateLibraryMetadata } from './session-library.js';
 import { openSessionReplay } from './session-replay.js';
 import { formatElapsedTime, getModelName } from './utils.js';
 
@@ -98,10 +99,11 @@ export function openSessionTools(focusTarget) {
     const savedAnalysis = readAnalysisPreferences();
     let {metric, threshold, sharedLength} = savedAnalysis.preferences;
     let summaryThresholds = [], summaryThresholdSource = null, summaryAutomatic = true, thresholdDirty = false;
-    let selectedA = 'current', selectedB = '', selectedExtra = [], pendingBackup = null;
-    const libraryFilters = {room: '', query: '', from: '', to: '', sort: 'newest', favorites: false}, librarySelection = new Set();
+    let pendingBackup = null;
+    const choices = createAnalysisSelection();
+    const {summary: summaryPicker, compare: comparePicker, selected: librarySelection} = choices;
+    const libraryFilters = {room: '', query: '', from: '', to: '', sort: 'newest', favorites: false};
     const libraryDisclosures = {book: false, search: false};
-    const analysisFilters = {room: '', query: '', from: '', to: ''};
     let filteredSources = null, chartDispose = null;
     const pickerOpen = {summary: false, compare: true};
     let analysisView = null, analysisOutput = null, analysisSources = null, analysisReports = null;
@@ -124,7 +126,11 @@ export function openSessionTools(focusTarget) {
     function tell(text, error = false) { message.textContent = text; message.style.color = error ? 'var(--panel-negative)' : 'var(--panel-positive)'; }
     function rememberAnalysis(patch) {
         const result = rememberAnalysisPreferences(patch);
-        ({metric, threshold, sharedLength} = result.preferences);
+        // Persist the latest merged preferences, but a partial redraw must
+        // apply only the choice made in this tab to the open chart and report.
+        if ('metric' in patch) metric = result.preferences.metric;
+        if ('threshold' in patch) threshold = result.preferences.threshold;
+        if ('sharedLength' in patch) sharedLength = result.preferences.sharedLength;
         analysisPreferenceError = result.error;
     }
     function downloadUnreadableRecords() {
@@ -162,6 +168,7 @@ export function openSessionTools(focusTarget) {
         input.addEventListener('cancel', () => input.remove(), { once: true }); input.click();
     }
     function readLibrary() {
+        const previous = library?.entries;
         library = libraryReader.read(); options = []; optionsLibrary = null; optionsArchive = null;
         let migrationError = '';
         try { migrateRecordingFavorites(library.entries); } catch (error) { migrationError = 'Previous stars could not yet be saved as model favorites. Refresh to retry.'; }
@@ -171,9 +178,21 @@ export function openSessionTools(focusTarget) {
             library.favoriteError = migrationError || (models.errors.length ? 'Some model favorites could not be read. Refresh to retry; sessions remain available.' : '');
         } catch (error) { library.favoriteModels = new Set(); library.favoriteError = 'Model favorites could not be read. Refresh to retry; sessions remain available.'; }
         library.entries = library.entries.map(entry => ({...entry, modelFavorite: library.favoriteModels.has(entry.archive.room.toLowerCase()), autoKeep: library.automaticModels?.has(entry.archive.room.toLowerCase()) || false}));
-        for (const follower of Object.values(followers)) {
-            const aliases = follower.reconcile(library.entries), remap = id => aliases.get(id) || id;
-            selectedA = remap(selectedA); selectedB = remap(selectedB); selectedExtra = selectedExtra.map(remap); historySelected = remap(historySelected);
+        // Existing snapshots can expose conflicting samples after concurrent
+        // updates. Check only changed IDs and never keep a second Library.
+        let snapshots;
+        const aliases = choices.reconcile(library.entries, (id, incoming) => {
+            if (!snapshots) {
+                snapshots = new Map();
+                for (const saved of analysisStates.values()) saved.ids.forEach((key, index) => snapshots.set(key, saved.archives[index]));
+                if (previous) for (const entry of previous) snapshots.set(entry.id, entry.archive);
+            }
+            return !snapshots.has(id) || compareLibrarySessions(snapshots.get(id), incoming) !== null;
+        });
+        if (aliases.size) {
+            for (const follower of Object.values(followers)) follower.reconcile(aliases);
+            const remap = id => aliases.get(id) || id;
+            historySelected = remap(historySelected);
             if (summaryThresholdSource) summaryThresholdSource.id = remap(summaryThresholdSource.id);
             for (const saved of analysisStates.values()) saved.ids = saved.ids.map(remap);
         }
@@ -198,7 +217,8 @@ export function openSessionTools(focusTarget) {
             if (!latest) throw new Error('This session changed or is unavailable. Your draft is kept in Review unsaved notes.');
             if ((latest.notes || '') !== draft.base && latest.notes !== draft.value &&
                 !confirm('Saved notes for this session changed in another tab. Replace them with your draft?')) return;
-            updateLibraryMetadata(latest.id, {notes: draft.value});
+            try { updateLibraryMetadata(latest.id, {notes: draft.value}, latest.notes); }
+            catch (error) { tell(error.message + ' Your draft is kept in Review unsaved notes.', true); return; }
             noteDrafts.discard(draft.id); updateDraftNotice(); render(tab); tell('Session notes saved.');
         })
     };
@@ -277,7 +297,7 @@ export function openSessionTools(focusTarget) {
                 const saved = automaticLibraryStatus(context.room).savedAt;
                 if (saved && historyDiscovery !== String(saved)) { historyDiscovery = String(saved); readLibrary(); }
             }
-            const selected = new Set(tab === 'summary' ? [selectedA] : [selectedA, selectedB, ...selectedExtra]);
+            const selected = new Set(tab === 'summary' ? [summaryPicker.id] : comparePicker.ids());
             const items = tab === 'history' ? followedEntries() : sourceOptions().filter(item => selected.has(item.id));
             candidates = items.filter(item => !(item.id === 'current' && currentArchiveIsReplay) &&
                 item.archive.room.toLowerCase() === context.room.toLowerCase() &&
@@ -364,7 +384,7 @@ export function openSessionTools(focusTarget) {
             }
         }
         refreshCards();
-        if ((replaced || firstCapture) && (tab === 'summary' && selectedA === 'current' || tab === 'compare' && [selectedA, selectedB, ...selectedExtra].includes('current'))) render(tab);
+        if ((replaced || firstCapture) && (tab === 'summary' && summaryPicker.id === 'current' || tab === 'compare' && comparePicker.ids().includes('current'))) render(tab);
         else if (analysisView && analysisSources.liveIndex !== currentAnalysisIndex(analysisSources.archives, analysisSources.ids)) refreshAnalysis();
     }
     function favoriteAction(room, enableOnly = false) {
@@ -591,8 +611,8 @@ export function openSessionTools(focusTarget) {
         const state = readLibrary(), ids = previousModelSessionIds(state.entries, snapshot);
         if (!ids.length) { refreshCards(); tell('No earlier saved sessions for ' + snapshot.room + '. Keep a session in Library to compare with a later one.'); return; }
         liveComparisonArchive = snapshot; followers.compare.reset();
-        selectedA = 'live'; selectedB = ids[0]; selectedExtra = ids.slice(1);
-        Object.assign(analysisFilters, {room: snapshot.room.toLowerCase(), query: '', from: '', to: ''});
+        comparePicker.select(['live', ...ids]);
+        Object.assign(comparePicker.filters, {room: snapshot.room.toLowerCase(), query: '', from: '', to: ''});
         pickerOpen.compare = false; compareMode = 'saved'; render('compare');
         (dialog.querySelector('#tools-analysis-chart') || dialog.querySelector('#tools-session-picker > summary'))?.focus();
     }
@@ -604,7 +624,7 @@ export function openSessionTools(focusTarget) {
             snapshot = runtime.playback.archive; currentArchive = snapshot; id = 'current';
         }
         if (!snapshot) {
-            const room = pageRoom !== 'unknown' ? pageRoom : libraryRoom && libraryRoom !== '*' ? libraryRoom : analysisFilters.room;
+            const room = pageRoom !== 'unknown' ? pageRoom : libraryRoom && libraryRoom !== '*' ? libraryRoom : comparePicker.filters.room;
             const latest = room ? latestModelSessionIds(state.entries, room)[0] : null;
             const entry = state.entries.find(item => item.id === latest);
             if (entry) {snapshot = entry.archive; id = entry.id;}
@@ -612,8 +632,8 @@ export function openSessionTools(focusTarget) {
         const ids = snapshot ? previousModelSessionIds(state.entries, snapshot) : [];
         liveComparisonArchive = id === 'live' ? snapshot : null;
         followers.compare.reset(); selectionPage = reportPage = 0;
-        selectedA = id; selectedB = ids[0] || ''; selectedExtra = ids.slice(1);
-        Object.assign(analysisFilters, {room: snapshot?.room.toLowerCase() || (pageRoom === 'unknown' ? '' : pageRoom.toLowerCase()), query: '', from: '', to: ''});
+        comparePicker.select([id, ...ids]);
+        Object.assign(comparePicker.filters, {room: snapshot?.room.toLowerCase() || (pageRoom === 'unknown' ? '' : pageRoom.toLowerCase()), query: '', from: '', to: ''});
         pickerOpen.compare = !ids.length; compareMode = 'saved'; render('compare');
         if (!snapshot) tell('Choose a model or session first. Saved sessions compares that model with its earlier saved sessions.');
         else if (!ids.length) tell('No earlier saved sessions for ' + snapshot.room + '. Keep an earlier session for this model to compare with.');
@@ -658,23 +678,28 @@ export function openSessionTools(focusTarget) {
             compareModel: room => {
                 const ids = latestModelSessionIds(state.entries, room);
                 if (ids.length < 2) return;
-                [selectedA, selectedB] = ids; selectedExtra = ids.slice(2);
-                Object.assign(analysisFilters, {room, query: '', from: '', to: ''});
+                comparePicker.select(ids);
+                Object.assign(comparePicker.filters, {room, query: '', from: '', to: ''});
                 pickerOpen.compare = false; compareMode = 'saved'; render('compare');
                 dialog.querySelector('#tools-analysis-chart')?.focus();
             },
             duration: formatElapsedTime,
             room: room => { libraryRoom = room; },
             history: openHistory,
-            compare: ids => { compareMode = 'saved'; selectedA = ids[0]; selectedB = ids[1]; selectedExtra = ids.slice(2); Object.assign(analysisFilters, {room: '', query: '', from: '', to: ''}); render('compare'); },
-            export: ids => { downloadDataFile(exportLibrarySelection(ids, runtime.TIERSCOPE_VERSION), 'TierScope-library-selection-' + new Date().toISOString().slice(0, 10) + '.json'); tell('Selected sessions exported, including titles, notes and favorite models.'); },
+            compare: ids => { compareMode = 'saved'; comparePicker.select(ids); Object.assign(comparePicker.filters, {room: '', query: '', from: '', to: ''}); render('compare'); },
+            updatedCount: choices.updatedCount,
+            export: ids => {
+                if (choices.updatedCount() && !confirm('Some selected sessions were updated since selection. Export their latest saved recordings?')) return;
+                downloadDataFile(exportLibrarySelection(ids, runtime.TIERSCOPE_VERSION), 'TierScope-library-selection-' + new Date().toISOString().slice(0, 10) + '.json');
+                tell('Selected sessions exported, including titles, notes and favorite models.');
+            },
             favoriteModel: room => {
                 if (state.favoriteError) throw new Error('Model favorites are not fully available. Refresh before changing them.');
                 favoriteAction(room);
             },
             enableAutomatic: room => favoriteAction(room, true),
             replay: entry => { openSessionReplay(entry.archive); observedSignature = ''; refreshCurrent(); tell('Replaying ' + (entry.title || entry.archive.room) + '.'); },
-            summary: entry => { selectedA = entry.id; render('summary'); },
+            summary: entry => { summaryPicker.id = entry.id; render('summary'); },
             save: entry => downloadDataFile(entry.archive, archiveName(entry.archive)),
             txt: entry => downloadRecording(entry.archive, 'txt'), csv: entry => downloadRecording(entry.archive, 'csv'), gif: entry => generateGifFromHistory(entry.archive),
             highs: entry => addArchiveHighs(entry.archive),
@@ -687,11 +712,14 @@ export function openSessionTools(focusTarget) {
             node(content, 'p', state.damaged.length + ' unreadable library record(s) were retained.', 'tools-muted');
             if (state.unavailable.length) node(content, 'p', 'Some records could not be read. The displayed storage size excludes them; saving new sessions waits until they can be read.', 'tools-muted');
             button(content, 'Download unreadable records', downloadUnreadableRecords, 'tools-recovery-download');
+            const candidates = state.malformed;
+            if (candidates.length < state.damaged.length) node(content, 'p', 'Cleanup skips unavailable records and unsupported formats. Refresh to retry reading them.', 'tools-muted');
             button(content, 'Remove unreadable library records…', () => {
-                if (!confirm('Delete the ' + state.damaged.length + ' unreadable library record(s)? This cannot be undone.')) return;
-                for (const key of state.damaged) removeLibrarySession(key.slice(LIBRARY_PREFIX.length));
+                if (!confirm('Delete ' + candidates.length + ' malformed library record(s)? Changed or inaccessible records will be skipped. This cannot be undone.')) return;
+                const removed = removeMalformedLibraryRecords(candidates);
                 render('library');
-            });
+                tell('Confirmed removal of ' + removed + ' of ' + candidates.length + ' malformed record(s).', removed !== candidates.length);
+            }).disabled = !candidates.length;
         }
         const actions = node(content, 'div', undefined, 'tools-actions tools-library-management'); actions.id = 'tools-library-management';
         button(actions, 'Compare last 24h · all models', openRecentComparison, 'tools-last24h');
@@ -783,33 +811,34 @@ export function openSessionTools(focusTarget) {
         if (!library) readLibrary();
         if (!sourceOptions().length) { node(content, 'p', 'Record a session or import one into the library to see analysis.'); return null; }
         const pickerTab = comparing ? 'compare' : 'summary';
+        const selection = comparing ? comparePicker : summaryPicker;
         const picker = node(content, 'details'); picker.id = 'tools-recording-picker'; picker.open = pickerOpen[pickerTab];
         node(picker, 'summary', 'Choose sessions & filters');
         picker.ontoggle = () => { if (picker.isConnected) pickerOpen[pickerTab] = picker.open; };
-        recordingFilters(picker, sourceOptions(), analysisFilters, 'tools-analysis', () => render(tab));
-        try { filteredSources = filterLibraryEntries(sourceOptions(), analysisFilters); }
+        recordingFilters(picker, sourceOptions(), selection.filters, 'tools-analysis', () => render(tab));
+        try { filteredSources = filterLibraryEntries(sourceOptions(), selection.filters); }
         catch (error) { filteredSources = []; tell(error.message, true); }
         node(picker, 'p', filteredSources.length + ' matching sessions. Existing selections stay available when outside the filters.', 'tools-muted');
         if (comparing) node(picker, 'p', 'Compare any number of saved sessions. The newest 30 sessions keep their colors, with history fading progressively; older history forms a faint gray background. Ongoing tracking stays solid and opaque.', 'tools-muted');
         const sourceControls = node(picker, 'div', undefined, 'tools-actions');
         if (liveComparisonArchive) button(sourceControls, 'Refresh live snapshot', () => { liveComparisonArchive = captureLiveSessionFile(); selectNewFollowSource(); render(tab); }, 'tools-refresh-live-snapshot');
         if (currentArchive) button(sourceControls, 'Refresh current / replayed snapshot', () => { currentArchive = captureSessionFile(); currentArchiveIsReplay = isPlaybackCurrent(runtime.playback); selectNewFollowSource(); render(tab); }, 'tools-refresh-snapshot');
-        selectedA = selectSource(sourceControls, comparing ? 'A ' : 'Session ', 'tools-source-a', selectedA, value => { selectedA = value; selectNewFollowSource(); render(tab); });
+        selection.id = selectSource(sourceControls, comparing ? 'A ' : 'Session ', 'tools-source-a', selection.id, value => { selection.id = value; selectNewFollowSource(); render(tab); });
         if (comparing) {
             const matchingSaved = filteredSources.filter(item => item.id !== 'current' && item.id !== 'live');
             const all = button(picker, 'Compare all matching saved sessions', () => {
-                [selectedA, selectedB] = matchingSaved.map(item => item.id); selectedExtra = matchingSaved.slice(2).map(item => item.id);
+                comparePicker.select(matchingSaved.map(item => item.id));
                 followers.compare.reset(); selectionPage = reportPage = 0; pickerOpen.compare = false; render('compare');
             }, 'tools-compare-all-matching');
             all.disabled = matchingSaved.length < 2;
-            if (!selectedB) {
-                const anchor = sourceOptions().find(item => item.id === selectedA);
-                selectedB = anchor ? previousModelSessionIds(library.entries, anchor.archive)[0] || '' : '';
+            if (!comparePicker.second) {
+                const anchor = sourceOptions().find(item => item.id === comparePicker.id);
+                comparePicker.second = anchor ? previousModelSessionIds(library.entries, anchor.archive)[0] || '' : '';
             }
-            selectedB = selectSource(sourceControls, 'B ', 'tools-source-b', selectedB, value => { selectedB = value; selectNewFollowSource(); render(tab); });
-            selectionPage = Math.min(selectionPage, Math.max(0, Math.ceil(selectedExtra.length / 25) - 1));
-            const visibleExtra = selectedExtra.length > 28 ? selectedExtra.slice(selectionPage * 25, (selectionPage + 1) * 25) : selectedExtra;
-            const selectedList = selectedExtra.length > 28 ? node(sourceControls, 'div', undefined, 'tools-selected-sessions') : null;
+            comparePicker.second = selectSource(sourceControls, 'B ', 'tools-source-b', comparePicker.second, value => { comparePicker.second = value; selectNewFollowSource(); render(tab); });
+            selectionPage = Math.min(selectionPage, Math.max(0, Math.ceil(comparePicker.extra.length / 25) - 1));
+            const visibleExtra = comparePicker.extra.length > 28 ? comparePicker.extra.slice(selectionPage * 25, (selectionPage + 1) * 25) : comparePicker.extra;
+            const selectedList = comparePicker.extra.length > 28 ? node(sourceControls, 'div', undefined, 'tools-selected-sessions') : null;
             if (selectedList) selectedList.id = 'tools-selected-sessions';
             visibleExtra.forEach((id, offset) => {
                 const index = selectedList ? selectionPage * 25 + offset : offset;
@@ -817,22 +846,22 @@ export function openSessionTools(focusTarget) {
                     const item = sourceOptions().find(item => item.id === id), row = node(selectedList, 'div', undefined, 'tools-actions');
                     row.dataset.compareId = id; row.dataset.selectedSession = id;
                     node(row, 'span', comparisonLabel(index + 2) + ' · ' + (item?.title || 'Session unavailable'));
-                    button(row, 'Remove ' + comparisonLabel(index + 2), () => {selectedExtra.splice(index, 1); render(tab);});
+                    button(row, 'Remove ' + comparisonLabel(index + 2), () => {comparePicker.extra.splice(index, 1); render(tab);});
                     return;
                 }
-                selectedExtra[index] = selectSource(sourceControls, comparisonLabel(index + 2) + ' ', 'tools-source-' + comparisonLabel(index + 2).toLowerCase(), id, value => { selectedExtra[index] = value; selectNewFollowSource(); render(tab); });
-                button(sourceControls, 'Remove ' + comparisonLabel(index + 2), () => { selectedExtra.splice(index, 1); render(tab); });
+                comparePicker.extra[index] = selectSource(sourceControls, comparisonLabel(index + 2) + ' ', 'tools-source-' + comparisonLabel(index + 2).toLowerCase(), id, value => { comparePicker.extra[index] = value; selectNewFollowSource(); render(tab); });
+                button(sourceControls, 'Remove ' + comparisonLabel(index + 2), () => { comparePicker.extra.splice(index, 1); render(tab); });
             });
             if (selectedList) {
                 const pages = node(sourceControls, 'div', undefined, 'tools-actions');
                 const back = button(pages, '‹ Previous selected', () => {selectionPage--; render(tab);}, 'tools-selection-previous'); back.disabled = selectionPage === 0;
-                node(pages, 'span', 'Extra sessions ' + (selectionPage * 25 + 1) + '–' + Math.min(selectedExtra.length, (selectionPage + 1) * 25) + ' of ' + selectedExtra.length, 'tools-muted').id = 'tools-selection-page';
-                const next = button(pages, 'Next selected ›', () => {selectionPage++; render(tab);}, 'tools-selection-next'); next.disabled = (selectionPage + 1) * 25 >= selectedExtra.length;
+                node(pages, 'span', 'Extra sessions ' + (selectionPage * 25 + 1) + '–' + Math.min(comparePicker.extra.length, (selectionPage + 1) * 25) + ' of ' + comparePicker.extra.length, 'tools-muted').id = 'tools-selection-page';
+                const next = button(pages, 'Next selected ›', () => {selectionPage++; render(tab);}, 'tools-selection-next'); next.disabled = (selectionPage + 1) * 25 >= comparePicker.extra.length;
             }
-            const used = new Set([selectedA, selectedB, ...selectedExtra]);
-            const count = [selectedA, selectedB, ...selectedExtra].filter(id => !!id).length;
+            const used = new Set(comparePicker.ids());
+            const count = comparePicker.ids().filter(id => !!id).length;
             const next = filteredSources.find(item => !used.has(item.id));
-            const add = button(sourceControls, 'Add session', () => { if (next) { selectedExtra.push(next.id); render(tab); } }, 'tools-compare-add');
+            const add = button(sourceControls, 'Add session', () => { if (next) { comparePicker.extra.push(next.id); render(tab); } }, 'tools-compare-add');
             add.disabled = !next;
             add.title = 'Add another session matching the filters. There is no separate comparison count limit.';
             node(sourceControls, 'span', count + ' sessions selected', 'tools-muted').id = 'tools-compare-slots';
@@ -865,15 +894,15 @@ export function openSessionTools(focusTarget) {
             recent: openRecentComparison,
             metricLabel: ANALYSIS_METRICS[metric], duration: formatElapsedTime,
             selected: historySelected, select: id => { historySelected = id; },
-            summary: action(id => { selectedA = id; render('summary'); }),
+            summary: action(id => { summaryPicker.id = id; render('summary'); }),
             replay: action(id => {
                 const entry = followedEntries().find(entry => entry.id === id);
                 openSessionReplay(entry.archive); observedSignature = ''; refreshCurrent(); tell('Replaying ' + (entry.title || entry.archive.room) + '.');
             }),
             metricControl: parent => metricStrip(parent, () => render('history'), 'tools-history-metric'),
             compare: ids => {
-                [selectedA, selectedB] = ids; selectedExtra = ids.slice(2);
-                Object.assign(analysisFilters, {room: libraryRoom, query: '', from: '', to: ''});
+                comparePicker.select(ids);
+                Object.assign(comparePicker.filters, {room: libraryRoom, query: '', from: '', to: ''});
                 pickerOpen.compare = false; compareMode = 'saved'; render('compare');
                 (dialog.querySelector('#tools-analysis-chart') || dialog.querySelector('#tools-session-picker > summary'))?.focus();
             }
@@ -970,9 +999,7 @@ export function openSessionTools(focusTarget) {
             seriesStyles: archives.map((_, index) => index === liveIndex ? {live: true, primary: true} : {})};
         analysisSources = {archives, ids, liveIndex};
         if (analysisView) { analysisView.update(series, endMs, ANALYSIS_METRICS[metric], axisMode, config); return; }
-        const saved = analysisStates.get(tab);
-        const same = saved && (saved.state.axisMode || 'elapsed') === axisMode && saved.ids.length === ids.length && ids.every((id, index) => saved.archives[saved.ids.indexOf(id)] === archives[index]);
-        const restored = same ? {...saved.state, hidden: saved.state.hidden.map(index => ids.indexOf(saved.ids[index]))} : null;
+        const restored = restoreAnalysisChartState(analysisStates.get(tab), ids, archives, axisMode, endMs);
         const view = renderAnalysisChart(content, series, labels, endMs, ANALYSIS_METRICS[metric], restored, axisMode, config);
         const range = dialog.querySelector('#tools-comparison-range');
         if (range) view.settings.appendChild(range);
@@ -993,10 +1020,8 @@ export function openSessionTools(focusTarget) {
                 control.setAttribute('aria-pressed', String(compareMode === value));
             }
             if (compareMode === 'recent') {
-                recentView = renderRecentComparison(content, {state: recentState, currentRoom: getModelName(), readEntries: () => {
-                    const saved = readLibrary();
-                    return {entries: saved.entries, error: saved.unavailable.length || saved.damaged.length ? 'Some saved sessions could not be read; the displayed set may be incomplete.' : ''};
-                },
+                recentView = renderRecentComparison(content, {state: recentState, currentRoom: getModelName(),
+                    readEntries: at => libraryReader.readRecent(at, RECENT_COMPARISON_MS),
                     getMetric: () => metric, metricControl: (parent, changed) => metricStrip(parent, changed, 'tools-recent-metric')});
                 chartDraw = recentView.draw; return;
             }
@@ -1023,13 +1048,13 @@ export function openSessionTools(focusTarget) {
         syncComparisonAxis();
         overview.replaceChildren(); results.replaceChildren(); controls.hidden = false; message.textContent = '';
         const optionById = new Map(options.map(item => [item.id, item]));
-        const a = optionById.get(selectedA), b = optionById.get(selectedB);
-        if (!a || comparing && (!b || selectedExtra.some(id => !optionById.has(id)))) {
+        const a = optionById.get(comparing ? comparePicker.id : summaryPicker.id), b = optionById.get(comparePicker.second);
+        if (!a || comparing && (!b || comparePicker.extra.some(id => !optionById.has(id)))) {
             controls.hidden = true; node(overview, 'p', 'Choose available sessions in each slot. A previous selection may have changed or been removed; clear filters to find another session.'); return;
         }
         if (comparing) {
-            if (new Set([selectedA, selectedB, ...selectedExtra]).size !== 2 + selectedExtra.length) { controls.hidden = true; node(overview, 'p', 'Choose a different session in each comparison slot.'); return; }
-            const ids = [selectedA, selectedB, ...selectedExtra], recordings = ids.map(id => optionById.get(id));
+            if (new Set(comparePicker.ids()).size !== 2 + comparePicker.extra.length) { controls.hidden = true; node(overview, 'p', 'Choose a different session in each comparison slot.'); return; }
+            const ids = comparePicker.ids(), recordings = ids.map(id => optionById.get(id));
             const archives = recordings.map(item => item.archive);
             const {summaries, statisticsLabels, unavailable, series, axisMs} = savedComparison.prepare(archives,
                 {metric, threshold, sharedLength, axisMode: compareAxis, includeChart: redrawChart});

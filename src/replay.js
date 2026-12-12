@@ -25,11 +25,23 @@ export function paintPlayback(state) {
     if (!isPlaybackCurrent(state)) return false;
     try {
         var index = getPlaybackSampleIndex(state.snapshot, state.positionMs, state.stepIndex);
-        if (state.paintedPosition !== state.samplePosition || state.paintLayout !== runtime.chartLayoutRevision) {
-            renderPlaybackFrame(getPlaybackFrame(state.snapshot, state.positionMs, state.stepIndex), state.samplePosition - index);
+        if (state.paintedPosition === undefined) {
+            updatePlaybackSourceControls();
+            refreshPanelOptions();
+        }
+        const layoutChanged = state.paintLayout !== runtime.chartLayoutRevision;
+        const sampleChanged = Math.floor(state.paintedPosition) !== index;
+        if (state.paintedPosition !== state.samplePosition || layoutChanged) {
+            const progress = state.samplePosition - index;
+            if (layoutChanged || sampleChanged) {
+                renderPlaybackFrame(getPlaybackFrame(state.snapshot, state.positionMs, state.stepIndex), progress);
+            } else {
+                // Between samples only the connector and time cursor move.
+                drawHistorySparklines(state.snapshot.history, index, progress);
+            }
             markPlaybackPainted(state, runtime.chartLayoutRevision);
         }
-        updatePlaybackControls();
+        updatePlaybackControls(index, sampleChanged);
         return true;
     } catch (error) {
         pauseOwnedPlayback(state);
@@ -192,9 +204,7 @@ export function setPlaybackLayout(active) {
     }
 }
 
-export function updatePlaybackControls() {
-    if (!runtime.playback) return;
-    refreshPanelOptions();
+function updatePlaybackSourceControls() {
     var label = document.getElementById('playback-label');
     if (label) { label.textContent = runtime.playback.imported ? 'FILE REPLAY' : 'PLAYBACK'; label.title = runtime.playback.archive ? runtime.playback.archive.room : ''; }
     var room = document.getElementById('playback-room');
@@ -213,29 +223,35 @@ export function updatePlaybackControls() {
     if (controls) controls.style.minHeight = runtime.playback.imported ? '66px' : '';
     var back = document.getElementById('playback-return');
     if (back) { back.textContent = runtime.playback.imported ? 'Close Replay' : 'Return to Live'; back.title = runtime.playback.imported ? 'Close this file and return to the current room session' : 'Return to the current room session'; }
-    var index = getPlaybackSampleIndex(runtime.playback.snapshot, runtime.playback.positionMs, runtime.playback.stepIndex);
-    var previous = document.getElementById('playback-previous');
-    var next = document.getElementById('playback-next');
-    if (previous) previous.disabled = index <= 0;
-    if (next) next.disabled = index < 0 || index === runtime.playback.snapshot.timeline.length - 1;
+    var slider = document.getElementById('playback-scrubber');
+    if (slider) {
+        slider.max = String(Math.max(0, runtime.playback.snapshot.timeline.length - 1));
+        slider.disabled = runtime.playback.snapshot.replayDurationMs === 0;
+    }
+}
+
+export function updatePlaybackControls(index, sampleChanged = true) {
+    if (!runtime.playback) return;
+    if (index === undefined) index = getPlaybackSampleIndex(runtime.playback.snapshot, runtime.playback.positionMs, runtime.playback.stepIndex);
     var button = document.getElementById('playback-play');
-    if (button) {
+    if (button && (sampleChanged || button.textContent !== (runtime.playback.playing ? 'Pause' : 'Play'))) {
         button.textContent = runtime.playback.playing ? 'Pause' : 'Play';
         button.disabled = runtime.playback.snapshot.replayDurationMs === 0;
         button.title = runtime.playback.playing ? 'Pause playback only' : 'Play recorded samples at an even pace';
     }
     var slider = document.getElementById('playback-scrubber');
-    if (slider) {
-        slider.max = String(Math.max(0, runtime.playback.snapshot.timeline.length - 1));
-        slider.value = String(runtime.playback.samplePosition);
-        slider.disabled = runtime.playback.snapshot.replayDurationMs === 0;
-        slider.setAttribute('aria-valuetext', 'Sample ' + (index + 1) + ' of ' + runtime.playback.snapshot.timeline.length);
-    }
+    if (slider) slider.value = String(runtime.playback.samplePosition);
     var speed = document.getElementById('playback-speed');
-    if (speed) speed.value = String(runtime.playback.speed);
+    if (speed && speed.value !== String(runtime.playback.speed)) speed.value = String(runtime.playback.speed);
     var position = document.getElementById('playback-position');
+    if (position) position.textContent = formatElapsedTime(runtime.playback.positionMs) + ' / ' + formatElapsedTime(runtime.playback.snapshot.durationMs);
+    if (!sampleChanged) return;
+    var previous = document.getElementById('playback-previous');
+    var next = document.getElementById('playback-next');
+    if (previous) previous.disabled = index <= 0;
+    if (next) next.disabled = index < 0 || index === runtime.playback.snapshot.timeline.length - 1;
+    if (slider) slider.setAttribute('aria-valuetext', 'Sample ' + (index + 1) + ' of ' + runtime.playback.snapshot.timeline.length);
     if (position) {
-        position.textContent = formatElapsedTime(runtime.playback.positionMs) + ' / ' + formatElapsedTime(runtime.playback.snapshot.durationMs);
         position.title = 'Sample ' + (index + 1) + ' of ' + runtime.playback.snapshot.timeline.length + '. Samples play at an even pace; the time display and chart gaps retain recorded timing. The moving line connects recorded samples; counts and highs change only at a recorded sample. Live acquisition continues independently.';
         if (runtime.playback.archive) position.title += '\n' + runtime.playback.archive.room + ' · ' +
             new Date(runtime.playback.archive.session.timestamp).toLocaleString() + ' · Active time: ' + formatElapsedTime(runtime.playback.archive.session.pausedElapsedTime) +

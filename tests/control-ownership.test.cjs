@@ -20,15 +20,17 @@ test('late completions cannot release a newer scan after reset or navigation', a
   assert.equal(o.beginAcquisition('/room/', 'room', policy(), 100, false), null, 'one pending scan');
   o.invalidateAcquisition();
   const next = o.beginAcquisition('/room/', 'room', policy(), 200, false);
-  assert.equal(o.finishAcquisition(first, '/room/'), false);
+  assert.equal(o.finishAcquisition(first), false);
   assert.equal(s.isScanning, true);
   o.resetAcquisitionForRoom();
   const third = o.beginAcquisition('/other/', 'other', policy(), 300, false);
-  assert.equal(o.finishAcquisition(next, '/other/'), false);
-  assert.equal(o.finishAcquisition(third, '/wrong/'), false);
+  assert.equal(o.finishAcquisition(next), false);
+  assert.equal(o.acquisitionContextIsCurrent(third, '/wrong/'), false);
+  assert.equal(o.setAcquisitionWaiting(third, '/wrong/', true), false);
   assert.equal(s.isScanning, true);
-  assert.equal(o.finishAcquisition(third, '/other/'), true);
+  assert.equal(o.finishAcquisition(third), true);
   assert.equal(s.isScanning, false);
+  assert.equal(o.finishAcquisition(third), false);
   assert(Object.isFrozen(third));
 });
 
@@ -63,7 +65,7 @@ test('request queue state belongs to the current acquisition and clears on compl
   assert(o.setAcquisitionWaiting(second, '/other/', true));
   assert.equal(o.setAcquisitionWaiting(first, '/room/', false), false);
   assert.equal(s.isWaitingForRequest, true);
-  assert(o.finishAcquisition(second, '/other/')); assert.equal(s.isWaitingForRequest, false);
+  assert(o.finishAcquisition(second)); assert.equal(s.isWaitingForRequest, false);
   assert.equal(o.setAcquisitionWaiting(second, '/other/', true), false);
 });
 

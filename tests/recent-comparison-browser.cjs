@@ -111,6 +111,7 @@ window.recentFixture = {renderRecentComparison, createRecentComparisonState, ren
 
         await page.evaluate(() => {failRead = true;}); await page.click('#tools-recent-refresh');
         assert.match(await page.locator('#tools-recent-status').textContent(), /previous snapshots are retained.*test read failure/);
+        assert.match(await page.locator('#tools-recent-status').textContent(), /^Incomplete Library updates.*Last complete update/);
         assert.equal(await count('model_59'), '900');
         await page.evaluate(() => {failRead = false;}); await page.click('#tools-recent-refresh');
         assert.doesNotMatch(await page.locator('#tools-recent-status').textContent(), /unavailable/);

@@ -276,3 +276,45 @@ test('recovering a format wait cannot bypass a cooldown reported by another clie
     h.t.initPanel();assert.equal(h.t.readRequestPolicy().until,0);await h.t.performScanThenReturn();
     assert.equal(h.fetchCount(),0);assert.equal(JSON.parse(browserStore.get(prefix+'cooldown:viewer-probe')).until,until);
 });
+
+test('one foreground tick shares display reads, and the next request rechecks other tabs immediately', async () => {
+    const {harness} = require('./helpers/harness.cjs');
+    for (const source of ['shared cooldown', 'request policy']) {
+        const h = harness(), storage = new Map(), get = h.context.GM_getValue;
+        const policy = 'tierscope:requests:v1:' + h.context.location.origin;
+        let policyReads = 0, cooldownReads = 0;
+        h.context.localStorage = {
+            getItem(key) {
+                if (key.startsWith(prefix + 'cooldown:')) cooldownReads++;
+                return storage.get(key) ?? null;
+            },
+            setItem(key, value) { storage.set(key, value); }
+        };
+        h.context.GM_getValue = (key, fallback) => {
+            if (key === policy) policyReads++;
+            return get(key, fallback);
+        };
+        h.t.init();
+        await h.drain();
+        assert.equal(h.fetchCount(), 1);
+        policyReads = cooldownReads = 0;
+        h.advance(1000);
+        h.runTimers(timer => timer.repeat && timer.ms === 1000);
+        await h.drain();
+        assert.equal(policyReads, 1);
+        assert.equal(cooldownReads, 2, 'one read per participant');
+        assert.match(h.e('mini-freshness').textContent, /1s/);
+        assert.match(h.e('acquisition-status').textContent, /1s/);
+        assert.match(h.e('control-next-scan').textContent, /59s/);
+
+        const until = h.context.Date.now() + 60000;
+        if (source === 'shared cooldown') storage.set(prefix + 'cooldown:viewer-probe', JSON.stringify({version:1, until}));
+        else h.storage.set(policy, JSON.stringify({until, failures:1, blocked:0, status:429, revision:'another-tab'}));
+        await h.t.performScanThenReturn();
+        assert.equal(h.fetchCount(), 1, source + ' takes effect even before the next display refresh');
+        h.advance(1000);
+        h.runTimers(timer => timer.repeat && timer.ms === 1000);
+        const expected = source === 'shared cooldown' ? /API cooldown/ : /Rate limited/;
+        for (const id of ['mini-freshness','acquisition-status','control-next-scan']) assert.match(h.e(id).textContent, expected, id);
+    }
+});

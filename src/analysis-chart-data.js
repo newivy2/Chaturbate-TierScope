@@ -21,30 +21,43 @@ export function buildAnalysisPlot(series, start, end, width) {
     const {times, values, breaks} = series;
     /** @type {Array<{time:number,value:number,index:number,move:boolean}>} */
     const points = [];
-    let bucket = null, move = true, maximum = 1, last = -1;
-    function flush() {
-        if (!bucket) return;
-        const indices = [bucket.first, bucket.low, bucket.high, bucket.last].sort((a, b) => a - b);
-        indices.forEach((index, i) => {
-            if (i && index === indices[i - 1]) return;
-            points.push({time: Math.max(start, times[index]), value: values[index], index, move}); move = false;
-        });
-        bucket = null;
+    let maximum = 1, move = true, last = -1;
+    let column = -1, first = -1, low = -1, high = -1;
+    let lowValue = 0, highValue = 0;
+    function emit(index) {
+        points.push({time: Math.max(start, times[index]), value: values[index], index, move});
+        move = false;
     }
-    let first = Math.max(0, analysisSampleIndex(times, start));
-    while (first > 0 && times[first - 1] === start) first--;
-    for (let i = first; i < times.length && times[i] <= end; i++) {
-        if (times[i] < start && (i + 1 === times.length || breaks[i + 1])) continue;
-        const column = end > start ? Math.floor((Math.max(start, times[i]) - start) / (end - start) * width) : 0;
-        if (breaks[i]) { flush(); move = true; }
-        if (!bucket || bucket.column !== column) {
-            flush(); bucket = {column, first: i, last: i, low: i, high: i};
+    function flush() {
+        if (first < 0) return;
+        // Only the two interior extrema need ordering. Emit each index
+        // once without allocating and sorting an array per pixel column.
+        emit(first);
+        if (first === last) return;
+        const a = Math.min(low, high), b = Math.max(low, high);
+        if (a > first && a < last) emit(a);
+        if (b > a && b < last) emit(b);
+        emit(last);
+    }
+    let from = Math.max(0, analysisSampleIndex(times, start));
+    while (from > 0 && times[from - 1] === start) from--;
+    for (let i = from; i < times.length; i++) {
+        const time = times[i];
+        if (!(time <= end)) break;
+        if (time < start && (i + 1 === times.length || breaks[i + 1])) continue;
+        const value = values[i];
+        const nextColumn = end > start ? Math.floor((Math.max(start, time) - start) / (end - start) * width) : 0;
+        if (first < 0 || breaks[i] || nextColumn !== column) {
+            flush();
+            if (breaks[i]) move = true;
+            column = nextColumn;
+            first = low = high = i;
+            lowValue = highValue = value;
         } else {
-            bucket.last = i;
-            if (values[i] < values[bucket.low]) bucket.low = i;
-            if (values[i] > values[bucket.high]) bucket.high = i;
+            if (value < lowValue) { low = i; lowValue = value; }
+            if (value > highValue) { high = i; highValue = value; }
         }
-        maximum = Math.max(maximum, values[i]); last = i;
+        maximum = Math.max(maximum, value); last = i;
     }
     flush();
     if (last >= 0 && last + 1 < times.length && !breaks[last + 1] && times[last + 1] > end && times[last] < end) {

@@ -23,17 +23,15 @@ export function createAnalysisFollower() {
             return true;
         },
         project(entries) { return entries.map(entry => snapshots.has(entry.id) ? {...entry, archive: snapshots.get(entry.id).archive} : entry); },
-        // Only storage-proven lineage may carry a selection through an Auto
-        // replacement. Deleted/reimported and conflicting recordings don't match.
-        reconcile(entries) {
-            const aliases = new Map();
-            for (const [id, snapshot] of snapshots) {
-                if (!snapshot.lineage) continue;
-                const next = entries.find(entry => entry.lineage === snapshot.lineage);
-                if (!next || next.id === id) continue;
-                snapshots.delete(id); snapshots.set(next.id, {...next, archive: snapshot.archive}); aliases.set(id, next.id);
+        // The selection owner has verified each replacement across Library
+        // reads. Move the frozen snapshot without adopting newer samples.
+        reconcile(replacements) {
+            for (const [id, next] of replacements) {
+                const snapshot = snapshots.get(id);
+                if (!snapshot) continue;
+                snapshots.delete(id);
+                snapshots.set(next, {...snapshot, id: next});
             }
-            return aliases;
         }
     };
 }

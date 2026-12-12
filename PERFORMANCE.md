@@ -243,3 +243,23 @@ In the Saved sessions fixture, the number of per-recording series calculations p
 A separate three-round Chromium fixture used a closed Library, 36 saved recordings of 10,000 samples, and an already-running 10,000-sample live session. It enabled automatic keeping after a warm-up scan and timed the first qualifying scan and durable checkpoint at 4× slowdown. The median of each run's longest main-thread task fell from **1,208 to 152 ms**. The scan returned in a median **139 ms**, down from **1,222 ms**. The durable checkpoint finished in **1,616 ms**, up from **1,222 ms**, because validation yielded across browser tasks. Every checkpoint included the latest accepted sample. The final commit still gathers current storage values and verifies its replacement. Hidden-tab timer throttling can extend the time before completion.
 
 Run `TIERSCOPE_BENCH_SCAN_VIEW=saved TIERSCOPE_CPU_THROTTLE=4 npm run test:scan-performance` for the open Saved sessions fixture. Use `timeline` or `live` to measure the other modes, and set `TIERSCOPE_SOURCE` to run the same fixture against an earlier built userscript. These measurements isolate script work in Chromium. The actual site, Tampermonkey storage bridge, and browser paint and input latency require separate measurements.
+
+## 3.35.0-beta.1 comparison, replay and background work
+
+These measurements used synthetic recordings, mocked userscript storage and headless Chromium. They measure script work in the fixtures. Actual elapsed time depends on the browser, the userscript manager and the site.
+
+| Operation | 3.34.0 | 3.35.0-beta.1 |
+|---|---:|---:|
+| Last 24h JSON decodes per refresh with 1,000 unchanged recordings outside the window | 500 | 0 |
+| Recovery reads per ordinary 20-second check with 30 stopped rooms | 60 | 30 |
+| Active one-second display update, policy reads | 6 | 1 |
+| Active one-second display update, cooldown reads | 28 | 2 |
+| Library refresh calls during 20 Replay ticks with Sessions open | 40 | 0 |
+| Userscript storage reads during the same Replay ticks | 100 | 4 |
+| Median GIF export time for a 10,000-sample history, three trials | 2,365 ms | 1,273 ms |
+
+Last 24h checked all 1,000 keys on every poll. Each recording contained 750 samples and was at least ten days old. In two runs of five simulated polls at 4× CPU slowdown, median refresh time fell from 687–920 ms to 2–6 ms. Opening the Library still requires an initial read. Changes and newly relevant histories are validated, including when the clock moves backwards. A failed individual read can retain a clearly marked previous snapshot for comparison only.
+
+The GIF trials produced identical 735,346-byte files. Plot construction for 30 immutable histories of 10,000 samples each at 800 pixels took a median of 7.8 ms, down from 17.4 ms in an isolated unthrottled Chromium run. The renderer still preserves first, last, low and high values in order, with separate segments across gaps.
+
+The Library cache, background recording, replay pacing, request coordination, chart window and GIF tests cover the work counts or resulting data. The scan benchmark above remains available for measuring an entire foreground scan. These changes preserve scan frequency, request limits and recorded sample precision.

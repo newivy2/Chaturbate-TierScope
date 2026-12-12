@@ -1,7 +1,7 @@
 import { observeAthRoom, stopAthActivity } from './ath-activity.js';
 import { initializeAthGrace } from './ath-maintenance.js';
 import { initializeBackgroundTracking } from './background-tracking-lifecycle.js';
-import { isAcquisitionCurrent } from './acquisition-context.js';
+import { isAcquisitionCurrent, isRoomSessionCurrent } from './acquisition-context.js';
 import { isBrowserOffline } from './connection-status.js';
 import { beginAcquisitionGeneration, resetAcquisitionForRoom, schedulePresenceAcquisition, startAcquisitionClock, stopAcquisitionClock } from './acquisition-state.js';
 import { drawAllSparklines } from './charts.js';
@@ -25,13 +25,34 @@ import { getModelName, getModelNameFromUrl, isBroadcastRoom, log } from './utils
 
 export function scheduleInit(delay) {
     var generation = runtime.initGuard;
-    var url = location.href;
-    setTimeout(function() {
+    setTimeout(onCurrentPage(generation, init), delay);
+}
+
+// A temporary URL difference can vanish between navigation polls. Defer
+// startup through that poll. A real navigation invalidates the generation.
+function onCurrentPage(generation, action) {
+    return function activate() {
+        if (generation !== runtime.initGuard) return;
+        if (runtime.lastUrl !== location.href) { setTimeout(activate, 500); return; }
+        action();
+    };
+}
+
+function showStorageRetry(generation) {
+    const url = location.href, retry = document.createElement('button');
+    document.getElementById('cb-tier-tracker')?.remove();
+    retry.type = 'button';
+    retry.id = 'tierscope-retry-storage';
+    retry.style.cssText = 'position:fixed;top:80px;right:20px;z-index:999999;background:#191923;color:#fff;border:1px solid #ff69b4;border-radius:6px;padding:12px;cursor:pointer';
+    retry.textContent = 'TierScope could not load this room. Retry session recovery';
+    retry.onclick = () => {
         if (generation === runtime.initGuard && url === location.href) init();
-    }, delay);
+    };
+    document.body.appendChild(retry);
 }
 
 export function init() {
+    document.getElementById('tierscope-retry-storage')?.remove();
     try { initializeBackgroundTracking(); } catch (error) { log('Comparison tracking recovery unavailable: ' + error.message); }
     try { initializeAthGrace(); } catch (error) { log('ATH grace initialization unavailable: ' + error.message); }
     observeAthRoom();
@@ -42,14 +63,23 @@ export function init() {
     if (runtime.freshnessInterval) clearInterval(runtime.freshnessInterval);
     runtime.freshnessInterval = setInterval(function() {
         retrySamplePresentation();
-        updateAcquisitionStatus();
-        updateCountdownDisplay();
+        // An active countdown already refreshes all three status labels.
+        if (runtime.countdownInterval === null || !runtime.isAutoRefreshOn || runtime.isScanning) updateCountdownDisplay(true);
     }, 1000);
     var isRoom = isBroadcastRoom();
     var modelName = getModelName();
     var loaded = false;
     if (isRoom && modelName !== 'unknown') {
-        loaded = loadSession(modelName);
+        try { loaded = loadSession(modelName); }
+        catch (error) {
+            runtime.activeSessionStorageKey = null;
+            runtime.activeRoomEpoch = null;
+            clearInterval(runtime.freshnessInterval);
+            publishLiveModelSource();
+            log('Room startup paused: ' + error.message);
+            showStorageRetry(myGeneration);
+            return;
+        }
     }
     if (!loaded) {
         selectPanelMinimized(!isRoom);
@@ -100,12 +130,12 @@ export function init() {
         // only after this attempt settles; normal retry restrictions still apply.
         var initialScan = performScanThenReturn(true);
         var startupContext = { epoch: runtime.scanEpoch, generation: myGeneration, url: location.href };
-        initialScan.then(function() {
+        initialScan.then(onCurrentPage(myGeneration, function() {
             // A pause, Reset, navigation, or newer scan owns its own scheduling.
             if (!isAcquisitionCurrent(startupContext) || !runtime.isAutoRefreshOn || runtime.isPaused) return;
             startTrackingTimer();
             startCountdown();
-        }).catch(function(error) { log('Could not finish initial scan setup: ' + error.message); });
+        })).catch(function(error) { log('Could not finish initial scan setup: ' + error.message); });
     } else {
         var attempts = 0;
         var maxAttempts = 30;
@@ -115,6 +145,7 @@ export function init() {
                 log('Init ' + myGeneration + ' superseded by newer generation');
                 return;
             }
+            if (!isRoomSessionCurrent(modelName)) return;
             attempts++;
             if ((isRoom && modelName !== 'unknown') || document.querySelector(runtime.DOM_SELECTORS.userListTab) || attempts >= maxAttempts) {
                 clearInterval(checkInterval);
@@ -130,8 +161,7 @@ export function init() {
                 if (!runtime.isPaused) {
                     performScanThenReturn(true);
                 }
-                setTimeout(function() {
-                    if (myGeneration !== runtime.initGuard) return;
+                setTimeout(onCurrentPage(myGeneration, function() {
                     if (runtime.isStopped) { updateStopControls(); updateCountdownDisplay(); return; }
                     if (isAbsencePaused()) {
                         startCountdown();
@@ -160,12 +190,12 @@ export function init() {
                         }
                         updateTrackingTimer();
                     }
-                }, 2002);
+                }), 2002);
             }
         }, 1000);
     }
     startAcquisitionClock('healthCheckInterval', function() {
-        if (myGeneration === runtime.initGuard && !isBrowserOffline() && !runtime.isStopped && !isAbsencePaused() && runtime.lastAcquisitionAttemptSource === 'DOM' && !runtime.isScanning) {
+        if (myGeneration === runtime.initGuard && !isBrowserOffline() && !runtime.isStopped && !isAbsencePaused() && runtime.lastAcquisitionAttemptSource === 'DOM' && !runtime.isScanning && isRoomSessionCurrent(modelName)) {
             validateDOMHealth();
         }
     }, 30000);
@@ -173,6 +203,7 @@ export function init() {
 
 export function checkUrlChange() {
     if (location.href !== runtime.lastUrl) {
+        document.getElementById('tierscope-retry-storage')?.remove();
         stopAthActivity();
         if (runtime.panelOptionsCleanup) { runtime.panelOptionsCleanup(); runtime.panelOptionsCleanup = null; }
         leavePlayback(false);
@@ -182,6 +213,9 @@ export function checkUrlChange() {
         }
         runtime.lastUrl = location.href;
         runtime.activeSessionStorageKey = null;
+        var oldPanel = document.getElementById('cb-tier-tracker');
+        if (oldPanel) oldPanel.inert = true;
+        updateStopControls();
         publishLiveModelSource();
         stopCountdown();
         resetAcquisitionForRoom();

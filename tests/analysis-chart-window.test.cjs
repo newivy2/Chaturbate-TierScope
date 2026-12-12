@@ -29,3 +29,24 @@ test('visible chart bounds ignore samples outside the axis or with invalid count
     assert.deepEqual(visibleAnalysisWindow([], new Set(), 10000), [0, 10000]);
     for (const axis of [-1, NaN, Infinity]) assert.throws(() => visibleAnalysisWindow([], new Set(), axis), /Invalid chart range/);
 });
+
+test('one-column plots emit distinct tied extrema in sample order, splitting at subpixel gaps', async () => {
+    const {buildAnalysisPlot} = await import('../src/analysis-chart-data.js');
+    const source = line([0, 2, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 15], [4, 9, 0, 9, 0, 4, 2, 1, 8, 8, 1, 3, 99]);
+    source.breaks[6] = true;
+    for (const values of Object.values(source)) Object.freeze(values);
+    const plot = buildAnalysisPlot(Object.freeze(source), 1, 12, 1);
+    assert.equal(plot.maximum, 9);
+    assert.deepEqual(plot.points.map(p => [p.index, p.time, p.value, p.move]), [
+        [0, 1, 4, true], [1, 2, 9, false], [2, 2, 0, false], [5, 5, 4, false],
+        [6, 6, 2, true], [7, 7, 1, false], [8, 8, 8, false], [11, 11, 3, false], [11, 12, 3, false]
+    ]);
+});
+
+test('plot boundaries deduplicate endpoint extrema while keeping flat runs and isolated points', async () => {
+    const {buildAnalysisPlot} = await import('../src/analysis-chart-data.js');
+    const source = line([0, 1, 2, 3, 4, 5, 6, 7, 8, 9], [1, 2, 3, 4, 3, 2, 5, 5, 5, 0]);
+    const {points} = buildAnalysisPlot(source, 0, 9, 3);
+    assert.deepEqual(points.map(p => p.index), [0, 2, 3, 5, 6, 8, 9]);
+    assert.deepEqual(buildAnalysisPlot(line([0, 0, 0], [3, 1, 3]), 0, 0, 3).points.map(p => p.index), [0, 1, 2]);
+});

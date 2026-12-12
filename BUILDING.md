@@ -49,6 +49,7 @@ Set the release version in `package.json` and update `package-lock.json` with `n
 | `theme.js`, `theme-values.js`, `format.js` | Theme actions, color preferences and compact number formatting. |
 | `session-health.js`, `status-model.js` | Per-room save results; data for source/freshness/save-failure display. |
 | `session-library.js`, `backup.js` | Recording persistence, compatible updates/deduplication, limits; validated ATH/library/preferences backup and rollback. |
+| `analysis-selection.js` | Independent Summary and Compare choices, selection continuity and chart visibility. |
 | `session-analysis.js`, `session-tools.js` | Pure typed statistics; library/summary/compare/restore coordination and explicit recording actions. |
 | `library-dock.js`, `library-shell.js` | Nonmodal library positioning, matching theme and responsive shell; no live/session/replay dependencies. |
 | `recording-export-data.js`, `recording-exports.js` | Pure archive TXT/CSV builders and validated selected-record downloads. |
