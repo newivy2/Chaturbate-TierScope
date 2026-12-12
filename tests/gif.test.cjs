@@ -6,7 +6,7 @@ const {GifReader}=require('omggif');
 const {harness,source}=require('./helpers/harness.cjs');
 const injected=source.replace('downloadTrackingReport: downloadTrackingReport,',`
   __gif: {formatSampleAge,createPlaybackSnapshot,createGifSurface,drawGifSummary,drawGifSparkline,
-    getGifSampleIndex,GIF_WIDTH,GIF_HEIGHT,GIF_MAX_FRAMES,
+    getGifSampleIndex,GIF_WIDTH,GIF_HEIGHT,GIF_MAX_FRAMES,selectPanelTheme,
     tiers: Object.keys(TIERS),
     palette: [0x14141e,0xffffff].concat(Object.keys(TIERS).map(t=>parseInt(TIERS[t].color.slice(1),16)),[0xff69b4,0x888888,0xe89b45,0x14141e,0x14141e,0x14141e]),
     seed: function(data){ history=data; activeSessionStorageKey=getStorageKey(getModelName()); },
@@ -56,11 +56,11 @@ test('GIF export decodes with exact pixels, bounded drawing, fixed duration, and
   for(const type of ['API','DOM']){g.setLiveAge(type,now-7500000);h.t.updateAcquisitionStatus();assert.equal(h.e('acquisition-status').textContent,type+' • 2h 5m');}
   console.log('PASS age boundaries, future timestamps, saved/API/DOM labels and timestamp explanation');
 
-  // Verify actual drawing calls stay in the canvas, label/count columns and each row.
+  // Verify actual drawing calls stay in the pixel buffer, label/count columns and each row.
   for(const kind of ['normal','flat','zero','large','gaps']){
     const snapshot=g.createPlaybackSnapshot(makeHistory(60,kind));
     for(const index of [0,1,59]){
-      const surface=g.createGifSurface(g.palette), rect=surface.rect, text=surface.text;
+      const surface=g.createGifSurface(), rect=surface.rect, text=surface.text;
       surface.rect=(x,y,w,ht,c)=>{assert(x>=0&&y>=0&&x+w<=480&&y+ht<=640,`bounds ${[x,y,w,ht]}`);rect(x,y,w,ht,c);};
       surface.text=(s,x,y,c,scale,align)=>{
         const width=(String(s).length*6-1)*scale,left=align?x-width:x;
@@ -99,7 +99,7 @@ test('GIF export decodes with exact pixels, bounded drawing, fixed duration, and
     assert.equal(delay,1000);assert.equal(reader.loopCount(),0);
     // Compare a decoded final frame with the actual indexed-color renderer.
     const snap=env.api.__gif.createPlaybackSnapshot(makeHistory(count,kind));
-    const surface=env.api.__gif.createGifSurface(env.api.__gif.palette);
+    const surface=env.api.__gif.createGifSurface();
     env.api.__gif.drawGifSummary(surface,snap,count-1,env.api.__gif.tiers);
     for(let p=0;p<surface.pixels.length;p++){
       const rgb=env.api.__gif.palette[surface.pixels[p]];
@@ -118,8 +118,22 @@ test('GIF export decodes with exact pixels, bounded drawing, fixed duration, and
   console.log('PASS cancellation releases export state and allows retry');
 });
 
+test('GIF export needs no canvas and retains its fixed palette across panel themes',async()=>{
+ const h=fresh(),g=h.api.__gif;
+ g.seed(makeHistory(4));assert(h.t.enterPlayback());
+ const document=h.context.document,create=document.createElement;
+ document.createElement=tag=>{
+   assert.notEqual(tag,'canvas','GIF frames are indexed pixels only');
+   return create(tag);
+ };
+ g.selectPanelTheme(true);
+ const dark=await exportGif(h);
+ g.selectPanelTheme(false);
+ assert.deepEqual(await exportGif(h),dark);
+});
+
 test('GIF gap connectors are dashed, use a dedicated color, and preserve recorded endpoints',()=>{
- const h=fresh(),g=h.api.__gif,s=g.createGifSurface(g.palette);
+ const h=fresh(),g=h.api.__gif,s=g.createGifSurface();
  const values=[5,5,5,5],times=[0,10,90,100],breaks=[false,false,true,false];
  g.drawGifSparkline(s,values,3,2,{left:176,top:90,width:102,height:36},times,breaks);
  const pixel=(x,y)=>s.pixels[y*480+x];
@@ -130,6 +144,6 @@ test('GIF gap connectors are dashed, use a dedicated color, and preserve recorde
  }
  assert.equal(pixel(186,107),2);assert.equal(pixel(266,107),2,'real endpoint retains tier color');
  assert.deepEqual(values,[5,5,5,5]);assert.deepEqual(times,[0,10,90,100]);assert.deepEqual(breaks,[false,false,true,false]);
- const before=g.createGifSurface(g.palette);g.drawGifSparkline(before,values,1,2,{left:176,top:90,width:102,height:36},times,breaks);
+ const before=g.createGifSurface();g.drawGifSparkline(before,values,1,2,{left:176,top:90,width:102,height:36},times,breaks);
  assert(!before.pixels.includes(12),'no connector or extrapolation before both endpoints are in the frame');
 });

@@ -11,6 +11,8 @@ import { createLibraryReader, keepSessionInLibrary } from './session-library.js'
 export const BACKGROUND_RECORDING_PREFIX = 'tierscope:background-recording:v1:';
 export const BACKGROUND_RECORDING_NOTICE = 'tierscope:background-recording-notice:v1';
 export const BACKGROUND_RECORDING_TTL_MS = 3 * 60 * 60 * 1000;
+const KEPT_PREFIX = 'tierscope:background-kept:v1:';
+const CACHE_MAX_CHARS = 8 * 1024 * 1024;
 
 function recordingRoom(value) {
     if (typeof value !== 'string') throw new Error('Invalid background recording room.');
@@ -24,7 +26,8 @@ function recordingRoom(value) {
 // Recovery persistence and Library keeping are separate writes. Either can fail
 // while the manager retains the accepted samples in memory.
 export function createBackgroundRecordingStore(effects) {
-    const libraryCheckpoints = new Map();
+    const unconfirmedKeeps = new Map();
+    let discovered = new Map();
     const keyFor = room => BACKGROUND_RECORDING_PREFIX + recordingRoom(room);
     function clean(room, input, savedAt) {
         const archive = effects.validateArchive(input?.archive), raw = input?.source, state = input?.state;
@@ -65,6 +68,10 @@ export function createBackgroundRecordingStore(effects) {
                 absentSince, absenceObservedAt, absenceObservations, absenceMs, stoppedReason}});
     }
     function decode(room, raw) {
+        // Detection still reads each key. Only a byte-identical string and
+        // immutable, validated snapshot can bypass the full history walk.
+        const cached = discovered.get(room);
+        if (cached && cached.raw === raw && cached.at <= effects.now()) return cached.record;
         const record = JSON.parse(raw);
         if (!record || record.schemaVersion !== 1 || record.room !== room) throw new Error('Unsupported background recording.');
         return clean(room, record, record.savedAt);
@@ -76,31 +83,89 @@ export function createBackgroundRecordingStore(effects) {
         const record = decode(room, raw);
         return effects.now() - record.savedAt > BACKGROUND_RECORDING_TTL_MS ? null : record;
     }
-    function readAll() {
-        const records = [];
+    function readKeepMarker(room) {
+        const raw = effects.get(KEPT_PREFIX + room, undefined);
+        if (raw === undefined) return raw;
+        // An inaccessible or damaged marker is not evidence of a missing keep.
+        let marker;
+        try {marker = JSON.parse(raw);} catch (_) { /* Report a storage error below. */ }
+        const identity = typeof marker?.[0] === 'string' && /^([a-z0-9-]{1,160}):([a-z0-9_-]{1,100}):background@(\d+)$/i.exec(marker[0]);
+        if (!Array.isArray(marker) || marker.length !== 2 || identity?.[2] !== room || !isStorageTimestamp(marker[1]) ||
+            JSON.stringify(marker) !== raw) throw new Error('Invalid background keep marker.');
+        return raw;
+    }
+    function expire(room, key, raw) {
+        if (effects.get(key, undefined) !== raw) return false;
+        effects.remove(key);
+        if (effects.get(key, undefined) !== undefined) return false;
+        unconfirmedKeeps.delete(room);
+        const marker = readKeepMarker(room);
+        if (marker !== undefined && effects.get(key, undefined) === undefined &&
+            effects.get(KEPT_PREFIX + room, undefined) === marker) effects.remove(KEPT_PREFIX + room);
+        return true;
+    }
+    function discover(cleanup) {
+        const result = {records: [], cleared: 0, changed: 0, damaged: 0};
+        const next = new Map();
+        let chars = 0;
         for (const key of effects.list().filter(value => value.startsWith(BACKGROUND_RECORDING_PREFIX))) {
             try {
                 const room = key.slice(BACKGROUND_RECORDING_PREFIX.length);
-                if (keyFor(room) !== key) continue;
-                const record = read(room); if (record) records.push(record);
-            } catch (_) { /* Preserve damaged originals; healthy rooms still recover. */ }
+                if (keyFor(room) !== key) throw new Error('Invalid background recording key.');
+                const raw = effects.get(key, undefined);
+                if (raw === undefined) continue;
+                const at = effects.now(), record = decode(room, raw);
+                if (at - record.savedAt > BACKGROUND_RECORDING_TTL_MS) {
+                    if (cleanup) {
+                        if (expire(room, key, raw)) result.cleared++; else result.changed++;
+                    }
+                    continue;
+                }
+                result.records.push(record);
+                if (typeof raw === 'string' && chars + raw.length <= CACHE_MAX_CHARS) {
+                    next.set(room, {at, raw, record}); chars += raw.length;
+                }
+            } catch (_) {result.damaged++;}
         }
-        return records;
+        discovered = next;
+        return result;
     }
-    function keepFavorite(record) {
+    function keepFavorite(record, {fromDiscovery = false, recoverySaved = true} = {}) {
         const room = record.room, state = {saved: false, waiting: false, error: ''};
         try {
             const preference = effects.favorite(room);
-            if (!preference.favorite || !preference.autoKeep) {libraryCheckpoints.delete(room); return state;}
+            if (!preference.favorite || !preference.autoKeep) return state;
             const minimumMinutes = effects.minimumMinutes(), coveredMs = recordedCoverageMs(record.archive.session.history);
             Object.assign(state, {minimumMinutes, coveredMs, waiting: coveredMs < minimumMinutes * 60000});
             if (state.waiting) return state;
-            const signature = [record.source.id, record.source.revision, record.state.active, record.state.status,
-                record.state.stoppedReason].join(':');
-            if (libraryCheckpoints.get(room) === signature) return {...state, saved: true};
-            const result = effects.keep(record.archive);
-            libraryCheckpoints.set(room, signature);
-            return {...state, saved: true, ...result};
+            // Status, owner and revision can change without a new sample. Remember
+            // completed keeps across tabs, even if the user deletes the Library
+            // entry. Each new accepted sample advances sampleAt strictly.
+            const key = KEPT_PREFIX + room, signature = JSON.stringify([record.source.id, record.source.sampleAt]);
+            const before = readKeepMarker(room);
+            if (before === signature) {
+                unconfirmedKeeps.delete(room);
+                return {...state, saved: true};
+            }
+            // Discovery may have preceded an asynchronous lease change. Only
+            // pending writes require a fresh recording, expiry and consent check.
+            if (fromDiscovery) return retryFavorite(room);
+            if (unconfirmedKeeps.get(room) !== signature) {
+                if (effects.get(key, undefined) !== before) throw new Error('The background keep changed in another tab.');
+                Object.assign(state, effects.keep(record.archive));
+                unconfirmedKeeps.set(room, signature);
+            }
+            state.saved = true;
+            if (recoverySaved) {
+                const current = effects.get(key, undefined);
+                if (current !== signature) {
+                    if (current !== before) throw new Error('The background keep changed in another tab.');
+                    effects.set(key, signature);
+                    if (effects.get(key, undefined) !== signature) throw new Error('The background keep could not be verified.');
+                }
+                unconfirmedKeeps.delete(room);
+            }
+            return state;
         } catch (error) {return {...state, error: error.message || String(error)};}
     }
     function save(room, input) {
@@ -132,7 +197,7 @@ export function createBackgroundRecordingStore(effects) {
         }
         // A recovery-key failure need not prevent a favorite's independently
         // authorized Library save, and a Library failure cannot erase recovery.
-        const library = keepFavorite(record);
+        const library = keepFavorite(record, {recoverySaved: saved});
         if (library.error) error = (error ? error + ' ' : '') + library.error;
         if (saved && effects.notice) {
             try {effects.notice({version: 1, room, at: record.savedAt, revision: record.source.revision});}
@@ -140,31 +205,18 @@ export function createBackgroundRecordingStore(effects) {
         }
         return {saved, error, library};
     }
-    function retryFavorite(room) {
+    function retryFavorite(room, snapshot) {
         try {
-            const record = read(room);
-            if (!record) return {saved: false, waiting: false, error: 'No recent background recovery recording is available.'};
+            const record = snapshot || read(room);
+            if (!record || record.room !== recordingRoom(room) || effects.now() - record.savedAt > BACKGROUND_RECORDING_TTL_MS) {
+                return {saved: false, waiting: false, error: 'No recent background recovery recording is available.'};
+            }
             // Keeping a favorite is independent of session recovery. Retrying a
             // full Library must not refresh the three-hour recovery lifetime.
-            return keepFavorite(record);
+            return keepFavorite(record, {fromDiscovery: !!snapshot});
         } catch (error) {return {saved: false, waiting: false, error: error.message || String(error)};}
     }
-    function cleanupExpired() {
-        const result = {cleared: 0, changed: 0, damaged: 0};
-        for (const key of effects.list().filter(value => value.startsWith(BACKGROUND_RECORDING_PREFIX))) {
-            try {
-                const room = key.slice(BACKGROUND_RECORDING_PREFIX.length);
-                if (keyFor(room) !== key) throw new Error('Invalid background recording key.');
-                const before = effects.get(key, undefined), record = decode(room, before);
-                if (effects.now() - record.savedAt <= BACKGROUND_RECORDING_TTL_MS) continue;
-                if (effects.get(key, undefined) !== before) {result.changed++; continue;}
-                effects.remove(key);
-                if (effects.get(key, undefined) === undefined) result.cleared++; else result.changed++;
-            } catch (_) {result.damaged++;}
-        }
-        return result;
-    }
-    return {read, readAll, save, retryFavorite, cleanupExpired};
+    return {read, readAll: () => discover(false).records, save, retryFavorite, cleanupExpired: () => discover(true)};
 }
 
 const libraryReader = createLibraryReader();
@@ -178,5 +230,5 @@ const store = createBackgroundRecordingStore({
 export function readBackgroundRecording(room) {return store.read(room);}
 export function readAllBackgroundRecordings() {return store.readAll();}
 export function saveBackgroundRecording(room, value) {return store.save(room, value);}
-export function retryFavoriteBackgroundRecording(room) {return store.retryFavorite(room);}
+export function retryFavoriteBackgroundRecording(room, snapshot) {return store.retryFavorite(room, snapshot);}
 export function cleanupExpiredBackgroundRecordings() {return store.cleanupExpired();}

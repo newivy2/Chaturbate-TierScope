@@ -1,6 +1,7 @@
 import { readLibraryLimits } from './library-capacity.js';
 import { LIBRARY_MEGABYTE } from './library-capacity-data.js';
 import { makeStorageId } from './record-validation.js';
+import { runtime } from './runtime.js';
 import { validateSessionFile } from './session-file-format.js';
 import { freezeRecordingData } from './immutable-data.js';
 
@@ -77,11 +78,70 @@ function findLibraryMatch(entries, archive) {
     return null;
 }
 
-// One reader belongs to one open Library. Always re-read keys/raw values so a
-// changed, deleted or unreadable record in another tab cannot reuse stale data.
+// One reader belongs to one open Library. All operations re-read keys and raw
+// values. Only the read-only comparison may show a previous version on error.
 export function createLibraryReader() {
     const cache = new Map();
-    return {read: prepared => readSessionLibrary(cache, prepared), prepare: current => prepareLibraryRecords(cache, current), clear: () => cache.clear()};
+    let recent = new Map();
+    function readRecent(at, windowMs) {
+        // Poll raw values, never favorites, drafts or unrelated Library tools.
+        // Keep bounds for older groups so time changes and new siblings can
+        // make them eligible again without retaining all decoded histories.
+        const next = new Map(), eligible = new Set(), cutoff = Math.max(0, at - windowMs);
+        let errors = 0, retained = 0;
+        for (const key of GM_listValues()) {
+            if (!key.startsWith(LIBRARY_PREFIX)) continue;
+            const before = recent.get(key);
+            let item;
+            try {
+                const raw = GM_getValue(key, undefined);
+                if (raw === undefined) continue;
+                if (before && before.raw === raw) item = before;
+                else if (typeof raw === 'string') {
+                    const cached = cache.get(key);
+                    const {data} = cached?.raw === raw ? cached : readLibraryRecord(key, raw);
+                    if (data) {
+                        const times = data.archive.session.history.timestamps;
+                        let first = Infinity, last = -Infinity;
+                        // A clock regression can put either extreme inside the series.
+                        for (const time of times) { first = Math.min(time, first); last = Math.max(time, last); }
+                        item = {raw, group: librarySessionKey(data.archive), first, last,
+                            data: first <= at && last >= cutoff ? data : null};
+                    }
+                }
+            } catch (_) { /* A failed read does not invalidate other recordings. */ }
+            if (!item) {
+                errors++;
+                if (!before) continue;
+                item = before; retained++;
+            }
+            next.set(key, item);
+            if (item.first <= at && item.last >= cutoff) eligible.add(item.group);
+        }
+        const entries = [], sessions = new Map();
+        for (const [key, item] of next) {
+            if (!eligible.has(item.group)) { item.data = null; continue; }
+            // All siblings take part in deduplication, even those with no
+            // visible samples. The chart still filters by actual timestamps.
+            if (!item.data) item.data = readLibraryRecord(key, item.raw).data;
+            if (!item.data) throw new Error('A saved recording could not be restored.');
+            freezeLibraryRecord(item.data);
+            groupLibraryRecord(entries, sessions, key, item.raw, item.data);
+        }
+        recent = next;
+        return {entries, errors, retained};
+    }
+    return {read: prepared => readSessionLibrary(cache, prepared), prepare: current => prepareLibraryRecords(cache, current),
+        readRecent, clear() {cache.clear(); recent.clear();}};
+}
+
+function freezeLibraryRecord(data) {
+    // Validation copied the arrays and checked every primitive sample.
+    if (!Object.isFrozen(data)) {
+        for (const values of Object.values(data.archive.session.history)) Object.freeze(values);
+        freezeRecordingData(data);
+    }
+    return data;
 }
 
 function readLibraryRecord(key, raw) {
@@ -90,13 +150,19 @@ function readLibraryRecord(key, raw) {
     catch (_) { return {raw, bytes: null, data: null}; }
     try {
         const id = key.slice(LIBRARY_PREFIX.length), record = JSON.parse(raw);
+        // A newer writer may have stored a valid format this version cannot read.
+        if (record?.schemaVersion > 1 || record?.archive?.formatVersion > runtime.SESSION_FILE_VERSION ||
+            record?.archive?.session?.schemaVersion > runtime.STORAGE_SCHEMA_VERSION) return {raw, bytes, data: null};
         if (record.schemaVersion !== 1 || !Number.isSafeInteger(record.addedAt) || record.addedAt < 0) throw new Error('Invalid library record.');
         libraryRecordKey(id);
         const lineage = record.lineage === undefined ? id : record.lineage;
         libraryRecordKey(lineage);
         return {raw, bytes, data: {title: libraryTitle(record.title), ...libraryMetadata(record), lineage,
             addedAt: record.addedAt, archive: validateSessionFile(record.archive)}};
-    } catch (_) { return {raw, bytes, data: null}; }
+    } catch (_) {
+        // Only primitive values can be compared exactly across userscript reads.
+        return {raw, bytes, data: null, malformed: raw === null || ['string', 'number', 'boolean'].includes(typeof raw)};
+    }
 }
 
 const libraryTask = () => new Promise(resolve => setTimeout(resolve, 0));
@@ -132,8 +198,23 @@ async function prepareLibraryRecords(cache, current) {
     return prepared;
 }
 
+function groupLibraryRecord(entries, sessions, key, raw, data) {
+    const id = key.slice(LIBRARY_PREFIX.length);
+    // Grouping and callers receive fresh containers; only validated,
+    // frozen recording data can be shared with a later read.
+    const entry = { id, ...data, records: [{ key, value: raw }] };
+    const sessionKey = librarySessionKey(entry.archive), siblings = sessions.get(sessionKey) || [];
+    const match = findLibraryMatch(siblings, entry.archive);
+    if (match) {
+        const previous = match.entry;
+        const records = previous.records.concat(entry.records), addedAt = Math.min(previous.addedAt, entry.addedAt);
+        if (match.order === 1) Object.assign(previous, entry);
+        previous.records = records; previous.addedAt = addedAt;
+    } else { entries.push(entry); siblings.push(entry); sessions.set(sessionKey, siblings); }
+}
+
 export function readSessionLibrary(cache = null, prepared = null) {
-    const entries = [], damaged = [], unavailable = [], sessions = new Map();
+    const entries = [], damaged = [], unavailable = [], malformed = [], sessions = new Map();
     let bytes = 0, cachedBytes = 0, cachedCount = 0;
     let keys;
     try { keys = GM_listValues().filter(key => key.startsWith(LIBRARY_PREFIX)); }
@@ -150,39 +231,26 @@ export function readSessionLibrary(cache = null, prepared = null) {
         if (cached && cached.raw !== raw) { cache.delete(key); cached = null; }
         if (raw === undefined) { if (cache) cache.delete(key); continue; }
         const hint = prepared?.get(key);
-        const {bytes: recordBytes, data} = cached || (hint?.raw === raw ? hint : readLibraryRecord(key, raw));
+        const {bytes: recordBytes, data, malformed: invalid} = cached || (hint?.raw === raw ? hint : readLibraryRecord(key, raw));
         if (recordBytes === null) { damaged.push(key); unavailable.push(key); continue; }
         bytes += recordBytes;
-        if (!data) { damaged.push(key); continue; }
+        if (!data) {
+            damaged.push(key);
+            if (invalid) malformed.push({key, value: raw});
+            continue;
+        }
         try {
-            const id = key.slice(LIBRARY_PREFIX.length);
             if (cache) {
                 if (typeof raw === 'string' && cachedCount < LIBRARY_CACHE_MAX_COUNT && cachedBytes + recordBytes <= LIBRARY_CACHE_MAX_BYTES) {
-                    if (!cached) {
-                        // Validation copied these arrays and checked every item
-                        // as a primitive. Freeze them without visiting every
-                        // sample again, then freeze the small enclosing record.
-                        for (const values of Object.values(data.archive.session.history)) Object.freeze(values);
-                        cache.set(key, {raw, bytes: recordBytes, data: freezeRecordingData(data)});
-                    }
+                    if (!cached) cache.set(key, {raw, bytes: recordBytes, data: freezeLibraryRecord(data)});
                     cachedBytes += recordBytes; cachedCount++;
                 } else cache.delete(key);
             }
-            // Grouping and callers receive fresh containers; only validated,
-            // frozen recording data can be shared with a later read.
-            const entry = { id, ...data, records: [{ key, value: raw }] };
-            const sessionKey = librarySessionKey(entry.archive), siblings = sessions.get(sessionKey) || [];
-            const match = findLibraryMatch(siblings, entry.archive);
-            if (match) {
-                const previous = match.entry;
-                const records = previous.records.concat(entry.records), addedAt = Math.min(previous.addedAt, entry.addedAt);
-                if (match.order === 1) Object.assign(previous, entry);
-                previous.records = records; previous.addedAt = addedAt;
-            } else { entries.push(entry); siblings.push(entry); sessions.set(sessionKey, siblings); }
+            groupLibraryRecord(entries, sessions, key, raw, data);
         } catch (error) { if (cache) cache.delete(key); damaged.push(key); }
     }
     entries.sort((a, b) => b.archive.session.history.timestamps[0] - a.archive.session.history.timestamps[0] || b.addedAt - a.addedAt || a.id.localeCompare(b.id));
-    return { entries, damaged, unavailable, bytes, count: entries.length + damaged.length };
+    return { entries, damaged, unavailable, malformed, bytes, count: entries.length + damaged.length };
 }
 
 export function planLibraryAdditions(incoming, library = readSessionLibrary()) {
@@ -268,21 +336,38 @@ export function verifyLibraryCapacity(reader = null) {
 export function removeLibrarySession(id) {
     const key = libraryRecordKey(id), state = readSessionLibrary();
     const entry = state.entries.find(entry => entry.records.some(record => record.key === key));
-    if (!entry) { if (state.damaged.includes(key)) GM_deleteValue(key); return; }
+    if (!entry) throw new Error('This session changed or is unavailable. Refresh the list.');
     for (const record of entry.records) if (GM_getValue(record.key, null) === record.value) GM_deleteValue(record.key);
+}
+
+// Cleanup operates on the malformed values shown at confirmation. Never resolve
+// a stale key as a session, which could also delete its healthy grouped copies.
+export function removeMalformedLibraryRecords(records) {
+    let removed = 0;
+    for (const {key, value} of records) {
+        try {
+            if (!key.startsWith(LIBRARY_PREFIX) || GM_getValue(key, undefined) !== value) continue;
+            if (!readLibraryRecord(key, value).malformed || GM_getValue(key, undefined) !== value) continue;
+            GM_deleteValue(key);
+            if (GM_getValue(key, undefined) === undefined) removed++;
+        } catch (_) { /* A failed read or delete is never counted as successful. */ }
+    }
+    return removed;
 }
 
 export function renameLibrarySession(id, title) {
     return updateLibraryMetadata(id, {title});
 }
 
-export function updateLibraryMetadata(id, patch) {
+export function updateLibraryMetadata(id, patch, expectedNotes) {
     const limits = readLibraryLimits();
     if (!patch || Object.keys(patch).some(key => !['title', 'notes'].includes(key))) throw new Error('Invalid session metadata.');
     const key = libraryRecordKey(id), state = readSessionLibrary();
     if (state.unavailable.length) throw new Error('Some library records could not be read. Refresh the list before editing.');
     const entry = state.entries.find(entry => entry.records.some(record => record.key === key));
-    if (!entry) throw new Error('This session changed in another tab. Refresh the list.');
+    if (!entry || (expectedNotes !== undefined && entry.notes !== expectedNotes)) {
+        throw new Error('This session changed in another tab. Refresh the list.');
+    }
     const clean = {...libraryMetadata({...entry, ...patch}), title: libraryTitle(patch.title === undefined ? entry.title : patch.title)};
     const writes = entry.records.map(record => ({ ...record, next: JSON.stringify({ ...JSON.parse(record.value), ...clean }) }));
     const bytes = state.bytes + writes.reduce((total, write) => total + new Blob([write.next]).size - new Blob([write.value]).size, 0);
@@ -294,10 +379,16 @@ export function updateLibraryMetadata(id, patch) {
             touched.push(write); GM_setValue(write.key, write.next);
         }
         verifyLibraryCapacity();
+        for (const write of writes) verifyLibraryWrite({key: write.key, value: write.next});
     } catch (error) {
         let failed = false;
         for (const write of touched.reverse()) {
-            try { if (GM_getValue(write.key, null) === write.next) GM_setValue(write.key, write.value); }
+            try {
+                if (GM_getValue(write.key, null) === write.next) {
+                    GM_setValue(write.key, write.value);
+                    verifyLibraryWrite(write);
+                }
+            }
             catch (rollbackError) { failed = true; }
         }
         if (failed) throw new Error('Some session edits could not be undone. Refresh the library before retrying.');

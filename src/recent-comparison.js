@@ -12,12 +12,17 @@ const READ_INTERVAL_MS = 10000, WINDOW_INTERVAL_MS = 30000, REPORT_PAGE_SIZE = 2
 
 export function createRecentComparisonState() {
     return {frozen: false, frozenAt: 0, displayAt: 0, entries: [], snapshots: new Map(), inputSources: new Map(),
-        loaded: false, attemptedAt: null, revision: 0, notice: '', page: 0, chartState: null, chartIds: [],
+        loaded: false, attemptedAt: null, lastSuccessfulAt: null, revision: 0, notice: '', page: 0, chartState: null, chartIds: [],
         chartSources: [], hiddenSources: new Set(), hiddenSourceEntries: new Map(), windowMs: RECENT_COMPARISON_MS, chartWindowMs: RECENT_COMPARISON_MS,
         liveSources: [], liveRevision: 0, liveSignature: '', liveNotice: '', liveAttemptedAt: null};
 }
 
 function captureEntry(entry) {
+    // The Library reader supplies deeply frozen, validated snapshots. Other
+    // providers may pass mutable input and still need an independent copy.
+    if (Object.isFrozen(entry.archive) && Object.isFrozen(entry.archive.session.history)) {
+        return Object.freeze({id: entry.id, lineage: entry.lineage, archive: entry.archive});
+    }
     const archive = entry.archive, session = archive.session;
     return freezeRecordingData({id: entry.id, lineage: entry.lineage,
         archive: {...archive, session: {...session,
@@ -198,9 +203,12 @@ export function renderRecentComparison(parent, {readEntries, getMetric, metricCo
         freeze.setAttribute('aria-pressed', String(state.frozen)); freeze.disabled = !state.loaded;
         refreshButton.disabled = state.frozen;
         refreshButton.title = state.frozen ? 'Resume comparison to read the latest saved Library sessions.' : 'Read all saved Library sessions again.';
-        status.textContent = (state.frozen ? 'Frozen' : 'Following saved Library updates') + ' · ' + ids.length.toLocaleString() + ' sessions · ' +
+        const following = state.notice ? 'Incomplete Library updates' : 'Following saved Library updates';
+        status.textContent = (state.frozen ? 'Frozen' : following) + ' · ' + ids.length.toLocaleString() + ' sessions · ' +
             selection.roomCount.toLocaleString() + ' models · ' + selection.sampleCount.toLocaleString() + ' accepted samples in window.' +
-            (state.notice ? ' ' + state.notice : '') + (state.liveNotice ? ' ' + state.liveNotice : '');
+            (state.notice ? ' ' + state.notice + (state.lastSuccessfulAt === null ? '' :
+                ' Last complete update ' + new Date(state.lastSuccessfulAt).toLocaleString() + '.') : '') +
+            (state.liveNotice ? ' ' + state.liveNotice : '');
         windowLabel.textContent = 'Window: ' + new Date(selection.cutoffAt).toLocaleString() + ' — ' + new Date(selection.now).toLocaleString();
         windowLabel.title = 'Both endpoints are included. A recording qualifies by actual samples, including sessions that started earlier. Future samples, empty recordings and gaps without a sample in this window are excluded. No additional API requests or automatic saves.';
         empty.hidden = !!ids.length;
@@ -238,7 +246,7 @@ export function renderRecentComparison(parent, {readEntries, getMetric, metricCo
             if (due) {
                 state.attemptedAt = at;
                 try {
-                    const response = readEntries(), incoming = Array.isArray(response) ? response : response?.entries;
+                    const response = readEntries(at), incoming = Array.isArray(response) ? response : response?.entries;
                     if (!Array.isArray(incoming)) throw new Error('The saved Library is unavailable.');
                     const readError = Array.isArray(response) ? '' : response.error;
                     if (readError && state.loaded) throw new Error(readError.message || String(readError));
@@ -258,8 +266,17 @@ export function renderRecentComparison(parent, {readEntries, getMetric, metricCo
                         state.snapshots = snapshots; state.revision++; state.displayAt = at; windowChanged = false;
                     }
                     state.inputSources = inputSources; state.loaded = true;
-                    state.notice = readError ? 'Some saved Library records are unavailable; showing healthy recordings only. ' +
-                        (readError.message || String(readError)) : '';
+                    if (response.errors) {
+                        state.notice = response.errors + (response.errors === 1 ? ' saved record unavailable.' : ' saved records unavailable.') +
+                            ' Healthy recordings are up to date.' +
+                            (response.retained ? ' Showing the last readable version of ' + response.retained + (response.retained === 1 ? ' record.' : ' records.') : '');
+                    } else if (readError) {
+                        state.notice = 'Some saved Library records are unavailable. Now showing healthy recordings only. ' +
+                            (readError.message || String(readError));
+                    } else {
+                        state.lastSuccessfulAt = at;
+                        state.notice = '';
+                    }
                 } catch (error) {
                     state.notice = 'Library update unavailable; previous snapshots are retained. ' + (error.message || String(error));
                 }

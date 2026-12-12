@@ -119,3 +119,75 @@ test('discovery skips bad records and cleanup rechecks concurrent changes',async
  const result=f.store.cleanupExpired();assert.equal(result.changed,1);assert.equal(result.cleared,1);assert.equal(result.damaged,1);
  assert.equal(f.records.get(f.prefix+'testroom'),'concurrent-change');assert.equal(f.records.get(f.prefix+'badroom'),'broken');
 });
+
+test('deleting a stopped Auto session stays effective across tabs until another sample is accepted',async()=>{
+ const f=await fixture(),p=f.payload();f.favorite({favorite:true,autoKeep:true});
+ p.state.active=false;p.state.status='stopped';p.state.stoppedReason='manual';p.state.nextAt=null;p.source.status='stopped';
+ assert.equal(f.store.save('testroom',p).library.saved,true);
+ f.kept.length=0; // Remove the Library entry, retaining temporary recovery.
+ const next=f.reopen();assert.equal(next.retryFavorite('testroom').error,'');
+ assert.equal(f.kept.length,0);
+ p.state.active=true;p.state.status=p.source.status='waiting';p.state.stoppedReason=null;p.source.revision='2';
+ assert.equal(next.save('testroom',p).saved,true);assert.equal(f.kept.length,0,'an ownership change alone cannot re-create a recording');
+ f.advance(60000);p.source.sampleAt+=60000;p.source.lastSeenAt=p.state.sampleAt=p.source.sampleAt;
+ p.source.revision='3';p.state.sampleCount=++p.source.sampleCount;
+ const h=p.archive.session.history;h.timestamps.push(p.source.sampleAt);h.total.push(12);h.anonymous.push(4);h.breaks.push(true);
+ assert.equal(next.save('testroom',p).library.saved,true);assert.equal(f.kept.length,1,'a genuinely new sample qualifies');
+ f.advance(f.ttl+1);assert.equal(next.cleanupExpired().cleared,1);assert.equal(f.records.size,0,'success marker expires with recovery');
+});
+
+test('a failed Auto marker write retries only the marker, without rewriting the Library',async()=>{
+ const f=await fixture(),p=f.payload(),write=f.effects.set;f.favorite({favorite:true,autoKeep:true});
+ f.effects.set=(key,value)=>{if(key.startsWith(f.prefix))write(key,value);};
+ const result=f.store.save('testroom',p);
+ assert(result.saved&&result.library.saved);assert.match(result.library.error,/verified/);assert.equal(f.kept.length,1);
+ f.effects.set=write;
+ assert.equal(f.store.retryFavorite('testroom').error,'');
+ assert.equal(f.reopen().retryFavorite('testroom').error,'');
+ assert.equal(f.kept.length,1);
+});
+
+test('repeated discovery reads each nonfavorite once, reuses unchanged validated histories and evicts failures',async()=>{
+ const f=await fixture(),key=f.prefix+'testroom';f.store.save('testroom',f.payload());
+ let reads=0,validations=0;const get=f.effects.get,validate=f.effects.validateArchive;
+ f.effects.get=(k,d)=>{if(k===key)reads++;return get(k,d);};
+ f.effects.validateArchive=a=>{validations++;return validate(a);};
+ const [first]=f.store.cleanupExpired().records;assert(first);
+ assert.equal(f.store.retryFavorite('testroom',first).saved,false);
+ const [next]=f.store.readAll();assert.equal(next,first);f.store.retryFavorite('testroom',next);
+ assert.equal(reads,2);assert.equal(validations,1);assert(Object.isFrozen(first.archive));
+ f.effects.get=()=>{throw Error('Transient read failure');};
+ assert.deepEqual(f.store.readAll(),[]);
+ f.effects.get=get;assert.notEqual(f.store.readAll()[0],first);assert.equal(validations,2);
+ const raw=f.records.get(key);f.records.set(key,'corrupt');
+ assert.deepEqual(f.store.readAll(),[]);assert.equal(f.records.get(key),'corrupt');
+ f.records.set(key,raw);assert.equal(f.store.readAll().length,1);
+ f.advance(-6000);assert.equal(f.store.readAll().length,0,'revalidate future timestamps after clock rollback');
+});
+
+test('pending Auto writes recheck a stale discovery result, expiry and consent before saving',async()=>{
+ const f=await fixture(),room='testroom',key=f.prefix+room;f.store.save(room,f.payload());
+ const [older]=f.store.readAll();f.advance(60000);f.store.save(room,f.payload());
+ f.favorite({favorite:true,autoKeep:true});
+ const get=f.effects.get;
+ f.effects.get=(k,d)=>{if(k===key)f.favorite({favorite:true,autoKeep:false});return get(k,d);};
+ assert.equal(f.store.retryFavorite(room,older).saved,false);assert.equal(f.kept.length,0,'revoked consent stops the retry');
+ f.effects.get=get;f.favorite({favorite:true,autoKeep:true});
+ assert.equal(f.store.retryFavorite(room,older).saved,true);assert.equal(f.kept.length,1);
+ assert.equal(f.kept[0].session.sessionStartedAt,older.archive.session.sessionStartedAt+60000,'newer recording wins');
+ f.advance(f.ttl+1);assert.match(f.store.retryFavorite(room,older).error,/No recent/);
+});
+
+test('unreadable or changing keep markers stop Auto before a Library write and never overwrite another tab',async()=>{
+ const f=await fixture(),room='testroom',key='tierscope:background-kept:v1:'+room;
+ f.store.save(room,f.payload());f.favorite({favorite:true,autoKeep:true});
+ const get=f.effects.get;
+ f.effects.get=(k,d)=>{if(k===key)throw Error('Temporary read failure');return get(k,d);};
+ assert.match(f.reopen().retryFavorite(room).error,/Temporary read failure/);
+ f.effects.get=get;f.records.set(key,'corrupt marker');
+ assert.match(f.reopen().retryFavorite(room).error,/Invalid background keep marker/);
+ assert.equal(f.records.get(key),'corrupt marker');f.records.delete(key);
+ let reads=0;f.effects.get=(k,d)=>{if(k===key&&++reads===2)f.records.set(k,'other writer');return get(k,d);};
+ assert.match(f.reopen().retryFavorite(room).error,/changed in another tab/);
+ assert.equal(f.records.get(key),'other writer');assert.equal(f.kept.length,0);
+});

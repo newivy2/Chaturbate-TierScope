@@ -125,13 +125,22 @@ function notifyLiveModels() {
     exchange.invalidate();
     GM_setValue(LIVE_MODEL_NOTICE, {version: 1, at: Date.now(), token: makeStorageId()});
 }
-function retirePublisher() {
+function retirePublisher(preserveBinding = false) {
     if (heartbeat !== null) clearInterval(heartbeat);
     heartbeat = null;
     const wasAnnounced = announced;
-    announced = false; savedBinding = null;
+    announced = false;
+    if (!preserveBinding) savedBinding = null;
     if (!publisherId || !wasAnnounced) return;
     try { GM_deleteValue(LIVE_MODEL_PREFIX + publisherId); notifyLiveModels(); } catch (_) { /* A failed release expires as stale. */ }
+}
+export function bindRestoredLiveModel(room, recordKey, timestamp) {
+    savedBinding = null;
+    const prefix = runtime.TAB_RECORD_PREFIX + room.toLowerCase() + ':';
+    if (!recordKey?.startsWith(prefix) || !/^[a-z0-9-]{1,160}$/i.test(recordKey.slice(prefix.length))) return;
+    const history = runtime.history;
+    savedBinding = {recordKey, timestamp, history, readOnly: true, sessionId: runtime.activeRoomEpoch + '@' +
+        (runtime.sessionStartedAt ?? 'pending'), sampleCount: history.timestamps.length, sampleAt: history.timestamps.at(-1)};
 }
 export function publishLiveModelSource(savedTimestamp = null) {
     if (!started || !publisherId) return;
@@ -150,13 +159,14 @@ export function publishLiveModelSource(savedTimestamp = null) {
         // timestamp. Bind to the successful save's actual timestamp, not a clock
         // read after serializing/writing a large history.
         if (record && Number.isSafeInteger(savedTimestamp) && savedTimestamp >= 0) {
-            savedBinding = {recordKey: candidateKey, sessionId, timestamp: savedTimestamp, writtenAt: record.savedAt, sampleCount, sampleAt};
+            savedBinding = {recordKey: candidateKey, sessionId, timestamp: savedTimestamp, writtenAt: record.savedAt, history, sampleCount, sampleAt};
         }
-        const saved = !getSessionSaveState(room).error && record && sampleCount > 0 && savedBinding &&
-            savedBinding.recordKey === candidateKey && savedBinding.sessionId === sessionId && savedBinding.writtenAt === record.savedAt &&
+        const saved = !getSessionSaveState(room).error && sampleCount > 0 && savedBinding && savedBinding.history === history &&
+            savedBinding.sessionId === sessionId && (savedBinding.readOnly ||
+                record && savedBinding.recordKey === candidateKey && savedBinding.writtenAt === record.savedAt) &&
             savedBinding.sampleCount === sampleCount && savedBinding.sampleAt === sampleAt;
-        const recordKey = saved ? candidateKey : null;
-        const revision = saved ? [record.id, savedBinding.timestamp, record.savedAt, sampleCount, sampleAt].join(':') : '';
+        const recordKey = saved ? savedBinding.recordKey : null;
+        const revision = saved ? [recordKey.split(':').at(-1), savedBinding.timestamp, savedBinding.writtenAt ?? 'restored', sampleCount, sampleAt].join(':') : '';
         let status = runtime.isStopped ? 'stopped' : runtime.isPaused || !runtime.isAutoRefreshOn ? 'paused' :
             isBrowserOffline() ? 'offline' : runtime.requestPolicyCache.blocked || runtime.requestPolicyCache.until > at ? 'retry' :
             sampleCount === 0 ? 'waiting' : saved ? 'tracking' : 'unavailable';
@@ -176,10 +186,10 @@ export function initializeLiveModelSources() {
     if (!cleanupInitialized) { cleanupInitialized = true; exchange.cleanupExpired(); }
     publishLiveModelSource();
 }
-export function stopLiveModelSources() {
+export function stopLiveModelSources(event) {
     started = false;
     if (heartbeat !== null) clearInterval(heartbeat);
-    heartbeat = null; retirePublisher(); exchange.clear();
+    heartbeat = null; retirePublisher(event?.persisted === true); exchange.clear();
 }
 export function readLiveModelSources(force = false) {
     const result = exchange.readSources(force), sources = result.sources.slice();

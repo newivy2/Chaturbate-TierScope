@@ -176,8 +176,16 @@ const source=prepareSource(fs.readFileSync(path.join(__dirname,'../tierscope.use
   await roomPage.locator('#tools-room-history').focus();await roomPage.keyboard.press('Enter');
   assert.equal(await roomPage.locator('#tools-history-recording').inputValue(),'history_54');await roomPage.click('#tools-history-compare');
   assert.deepEqual(await selectedSources(roomPage),Array.from({length:55},(_,i)=>'history_'+(54-i)),'the room History shortcut compares all previous sessions without a cap');
-  await roomPage.evaluate(()=>{history.pushState({},'', '/tags/testroom/');ViewerTracker.__modelHistory.checkUrlChange();});
-  await roomPage.click('#btn-control-library');assert(await roomPage.locator('#tools-room-history').isHidden(),'directory pages have no model shortcut');
+  const leaving = await roomPage.evaluate(()=>{
+   history.pushState({},'', '/tags/testroom/');
+   ViewerTracker.__modelHistory.checkUrlChange();
+   return {inert:document.getElementById('cb-tier-tracker').inert,resetDisabled:document.getElementById('btn-main-reset').disabled};
+  });
+  assert.deepEqual(leaving,{inert:true,resetDisabled:true},'old room controls are unavailable through the navigation delay');
+  await roomPage.click('#btn-expand');
+  await roomPage.click('#btn-control-library');
+  assert(await roomPage.locator('#tierscope-session-tools').isVisible(),'the new directory panel can open Library');
+  assert(await roomPage.locator('#tools-room-history').isHidden(),'directory pages have no model shortcut');
   await roomPage.close();
   assert.deepEqual(errors,[]);console.log(engine+': model history statistics, controls, themes, isolation, cross-tab refresh, pagination and cleanup passed');
  } finally {await browser.close();}

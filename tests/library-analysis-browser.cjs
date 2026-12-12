@@ -83,6 +83,10 @@ const file=(name,value)=>({name,mimeType:'application/json',buffer:Buffer.from(J
   await page.screenshot({path:'/tmp/tierscope-315-'+engine+'-drafts-dark.png'});
   await page.evaluate(()=>{window.realDraftSet=GM_setValue;window.GM_setValue=(key,value)=>{if(key.startsWith('tierscope:library:v1:'))throw Error('Draft save blocked');return window.realDraftSet(key,value);};});
   await page.click('#tools-notes-save-organized_0');assert.match(await page.locator('#tools-message').textContent(),/Draft save blocked/);
+  await page.evaluate(()=>{window.GM_setValue=(key,value)=>{if(!key.startsWith('tierscope:library:v1:'))return realDraftSet(key,value);};});
+  await page.click('#tools-notes-save-organized_0');assert.match(await page.locator('#tools-message').textContent(),/could not be verified.*draft is kept/);
+  assert(await page.locator('#tools-review-notes').isVisible());
+  assert.equal(await page.evaluate(()=>JSON.parse(GM_getValue('tierscope:library:v1:organized_0')).notes),'Opening day');
   assert.equal(await page.locator('#tools-content textarea').inputValue(),'Unfinished note');await page.evaluate(()=>window.GM_setValue=window.realDraftSet);
   const draftOther=await context.newPage();await draftOther.goto('https://tierscope.test/other_room/');
   await draftOther.evaluate(()=>{const key='tierscope:library:v1:organized_0',entry=JSON.parse(GM_getValue(key));entry.notes='Changed in another tab';GM_setValue(key,JSON.stringify(entry));});
@@ -136,6 +140,17 @@ const file=(name,value)=>({name,mimeType:'application/json',buffer:Buffer.from(J
   assert.equal(await page.locator('#tools-summary-table thead th').count(),7);assert.equal(await page.locator('#tools-chart-inspection tbody tr').count(),6);
   assert.equal(await page.locator('.tools-series-swatch').nth(0).evaluate(e=>Number(e.style.opacity)),1);
   assert.equal(await page.locator('.tools-series-swatch').nth(1).evaluate(e=>Number(e.style.opacity)),.75,'the second saved session starts the historical fade at 75%');
+  // Add/remove operations carry hidden lines by recording, independent of position.
+  await page.uncheck('[data-analysis-series="3"]');
+  const third=await page.locator('#tools-source-c').inputValue();
+  await page.getByRole('button',{name:'Remove C',exact:true}).click();
+  assert.equal(await page.locator('[data-analysis-series="2"]').isChecked(),false);
+  await page.click('#tools-compare-add');
+  assert.equal(await page.locator('[data-analysis-series="2"]').isChecked(),false);
+  assert.equal(await page.locator('[data-analysis-series="5"]').isChecked(),true);
+  await page.check('[data-analysis-series="2"]');
+  await page.click('[data-tools-tab=library]');await page.click('#tools-compare-selected');
+  assert.equal(await page.locator('#tools-source-c').inputValue(),third);
   // The latest saved session is pink and dashed even when it is not in slot A.
   const firstSlot=await page.locator('#tools-source-a').inputValue(),thirdSlot=await page.locator('#tools-source-c').inputValue();
   await page.selectOption('#tools-source-a',thirdSlot);await page.selectOption('#tools-source-c',firstSlot);
@@ -157,12 +172,33 @@ const file=(name,value)=>({name,mimeType:'application/json',buffer:Buffer.from(J
   assert.equal(await page.locator('#tools-chart-range').textContent(),keptRange);assert.equal(await page.locator('[data-analysis-series="1"]').isChecked(),false);
   assert.equal(await page.locator('#tools-chart-pin').getAttribute('aria-pressed'),'true');
   assert(await page.evaluate(()=>window.keptChart===document.getElementById('tools-analysis-chart')&&window.keptPicker===document.getElementById('tools-source-a')),'metric updates preserve chart and picker nodes');
+  // Another tab changes its metric while this comparison is already open.
+  const peer=await context.newPage();await peer.goto('https://tierscope.test/other_room/');
+  await peer.evaluate(()=>{const key='tierscope:ui:analysis:v1',choices=JSON.parse(GM_getValue(key));
+   GM_setValue(key,JSON.stringify({...choices,metric:'anonymous',sharedLength:true}));});
   await page.locator('#tools-threshold').fill('20');await page.click('#tools-apply-threshold');
+  const choices=await peer.evaluate(()=>JSON.parse(GM_getValue('tierscope:ui:analysis:v1')));await peer.close();
+  assert.equal(choices.metric,'anonymous');assert.equal(choices.threshold,20);assert.equal(choices.sharedLength,true);
+  assert.equal(await page.locator('#tools-shared-length').isChecked(),false);
+  const consistentMetric=async()=>{
+   assert.equal(await page.locator('#tools-metric [aria-checked=true]').getAttribute('data-metric'),'total');
+   assert.match(await page.locator('#tools-analysis-chart').getAttribute('aria-label'),/^Registered viewers/);
+   assert.match(await page.locator('#tools-summary-table caption').textContent(),/^Registered viewers/);
+   assert.equal(await page.locator('#tools-summary-table tbody tr:nth-child(7) td').first().textContent(),'45');
+  };
+  await consistentMetric();await page.check('#tools-shared-length');await consistentMetric();await page.uncheck('#tools-shared-length');
   assert.equal(await page.locator('#tools-chart-range').textContent(),keptRange);assert.equal(await page.locator('#tools-chart-pin').getAttribute('aria-pressed'),'true');
   assert(await page.evaluate(()=>window.keptPicker===document.getElementById('tools-source-a')));
   await page.locator('#tools-analysis-search').fill('Recording');
   assert.equal(await page.locator('#tools-chart-range').textContent(),keptRange);assert.equal(await page.locator('[data-analysis-series="1"]').isChecked(),false);
-  await page.click('[data-tools-tab=summary]');await page.click('[data-tools-tab=compare]');
+  const secondSlot=await page.locator('#tools-source-b').inputValue();
+  await page.click('[data-tools-tab=summary]');await page.locator('#tools-recording-picker').evaluate(e=>e.open=true);
+  await page.selectOption('#tools-source-a',secondSlot);await page.selectOption('#tools-analysis-model','beta_model');
+  await page.locator('#tools-recording-picker').evaluate(e=>e.open=false);await page.click('[data-tools-tab=compare]');
+  assert.equal(await page.locator('#tools-source-a').inputValue(),firstSlot,'Summary does not replace the first comparison slot');
+  assert.equal(await page.locator('#tools-source-b').inputValue(),secondSlot);
+  assert.equal(await page.locator('#tools-analysis-model').inputValue(),'');
+  assert.equal(await page.locator('#tools-analysis-search').inputValue(),'Recording');
   assert.equal(await page.locator('#tools-chart-range').textContent(),keptRange);assert.equal(await page.locator('[data-analysis-series="1"]').isChecked(),false);
   await page.locator('#tools-analysis-search').fill('');await page.locator('[data-analysis-series="1"]').check();await page.click('#tools-chart-reset');await page.click('#tools-chart-pin');
   await page.click('#tools-metric-room');await page.locator('#tools-threshold').fill('100');await page.click('#tools-apply-threshold');

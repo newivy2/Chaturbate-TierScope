@@ -11,7 +11,9 @@ export function updateDisplay() {
     if (runtime.presentationMode !== 'PLAYBACK') renderDisplayFrame(buildLiveDisplayFrame());
 }
 export function renderDisplayFrame(frame) {
-    presentationEffects.refreshOptions();
+    // Replay opens its recording controls once. Live saves and explicit
+    // settings changes refresh them independently of the animation clock.
+    if (!frame.isPlayback) presentationEffects.refreshOptions();
     // Only the compact panel consumes the model's history. Expanded sparklines
     // are rendered separately, so copying their full history here is redundant.
     paintPanelFrame(buildPanelDisplayModel(frame, {includeHistory: runtime.isMinimized}));

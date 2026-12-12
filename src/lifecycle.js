@@ -1,4 +1,4 @@
-import { isAcquisitionCurrent } from './acquisition-context.js';
+import { isAcquisitionCurrent, isRoomSessionCurrent } from './acquisition-context.js';
 import { clearAcquisitionDeadline, clearDOMFailures, invalidateAcquisition, noteAcquisitionSource, observeAcquisitionConnection, refreshAcquisitionCountdown, scheduleConnectionRecovery, scheduleNextAcquisition, schedulePresenceAcquisition, selectScanInterval, startAcquisitionClock, stopAcquisitionClock } from './acquisition-state.js';
 import { isBrowserOffline } from './connection-status.js';
 import { drawAllSparklines } from './charts.js';
@@ -10,7 +10,7 @@ import { updateAcquisitionStatus, updateMiniFreshness } from './presentation-sta
 import { updateDisplay, updateTrendDisplay } from './presentation.js';
 import { getStorageKey } from './record-validation.js';
 import { leavePlayback } from './replay.js';
-import { effectiveRequestDeadline, getDOMFallbackWaitSeconds, readRequestPolicy, requestFailureExplanation, requestPolicyMessage, writeRequestPolicy } from './request-policy.js';
+import { effectiveRequestDeadline, getDOMFallbackWaitSeconds, readRequestPolicy, readRequestStatus, requestFailureExplanation, writeRequestPolicy } from './request-policy.js';
 import { responseRetryDeadline } from './request-policy-data.js';
 import { runtime } from './runtime.js';
 import { saveSession } from './session-persistence.js';
@@ -24,7 +24,7 @@ export function nextBroadcasterAbsence(snapshot) {
 }
 
 export function checkAbsenceStop() {
-    if (runtime.isStopped || !runtime.isAutoRefreshOn || runtime.absenceOverrideActive) return false;
+    if (runtime.isStopped || !runtime.isAutoRefreshOn || runtime.absenceOverrideActive || !isRoomSessionCurrent()) return false;
     if (pauseSessionForAbsence(Date.now(), runtime.ABSENCE_PAUSE_MS)) {
         invalidateAcquisition();
         stopTrackingTimer();
@@ -44,18 +44,19 @@ export function checkAbsenceStop() {
 }
 
 export function updateStopControls() {
+    var ready = isRoomSessionCurrent();
     var reset = document.getElementById('btn-main-reset');
     if (reset) {
-        reset.disabled = !isBroadcastRoom();
+        reset.disabled = !ready;
         reset.style.opacity = reset.disabled ? '0.5' : '1';
         reset.title = reset.disabled ? 'Open a room to reset tracking' : 'Reset all tracking data';
     }
     var stop = document.getElementById('btn-control-stop');
-    if (stop) { stop.disabled = runtime.isStopped || !isBroadcastRoom(); stop.style.opacity = stop.disabled ? '0.5' : '1'; }
+    if (stop) { stop.disabled = runtime.isStopped || !ready; stop.style.opacity = stop.disabled ? '0.5' : '1'; }
     ['btn-auto', 'btn-control-auto'].forEach(function(id) {
         var button = document.getElementById(id);
         if (!button) return;
-        button.disabled = !isBroadcastRoom();
+        button.disabled = !ready;
         if (button.disabled) {
             button.title = 'Open a broadcast room to track';
             button.setAttribute('aria-label', 'Open a broadcast room to track');
@@ -72,6 +73,7 @@ export function updateStopControls() {
 }
 
 export function stopTracking(reason) {
+    if (!isRoomSessionCurrent()) return;
     if (!stopLiveSession(reason, Date.now(), runtime.ABSENCE_STOP_MS)) return;
     // Invalidate pending API/DOM work before freezing the session's effects.
     invalidateAcquisition();
@@ -82,14 +84,15 @@ export function stopTracking(reason) {
     updateTrackingTimer();
     updateStopControls();
     updateDisplay();
-    updateCountdownDisplay();
-    updateAcquisitionStatus();
+    updateCountdownDisplay(true);
     saveSession(getModelName());
 }
 
 export function startNewSession() {
-    if (!runtime.isStopped) return;
+    if (!runtime.isStopped || !isRoomSessionCurrent()) return;
+    var generation = runtime.initGuard;
     if (!confirm('Start a new session?\n\nThe chart and elapsed time will start from zero. Export this stopped session first if you want to keep a report, CSV or GIF. Its saved record is retained until normal storage cleanup.')) return;
+    if (generation !== runtime.initGuard || !runtime.isStopped || !isRoomSessionCurrent()) return;
     saveSession(getModelName());
     runtime.tabRecords.delete(getStorageKey(getModelName()));
     resetTrackingData(false);
@@ -114,7 +117,7 @@ export function updateTrackingTimer() {
 }
 
 export function startTrackingTimer() {
-    if (!isBroadcastRoom()) return;
+    if (!isRoomSessionCurrent()) return;
     if (!startSessionClock(Date.now())) return;
     startAcquisitionClock('trackingTimerInterval', updateTrackingTimer, 1000);
     updateTrackingTimer();
@@ -134,16 +137,17 @@ export function stopTrackingTimer() {
 }
 
 export function resetAllTracking() {
-    if (!isBroadcastRoom()) return;
+    if (!isRoomSessionCurrent()) return;
+    var generation = runtime.initGuard;
     if (!confirm('Reset all tracking data?\n\nThis will clear:\n- All session history\n- Trend tracking\n- Elapsed timer\n\nA new scan will start immediately.')) {
         return;
     }
-    resetTrackingData(true);
+    if (generation === runtime.initGuard) resetTrackingData(true);
 }
 
 export function resetTrackingData(deleteSaved) {
     var modelName = getModelName();
-    if (modelName === 'unknown') return;
+    if (!isRoomSessionCurrent(modelName)) return;
     // Keep the departing favorite session before Reset advances its epoch.
     saveSession(modelName, true);
     leavePlayback(false);
@@ -188,22 +192,22 @@ export function resetCountdown() {
     updateCountdownDisplay();
 }
 
-export function updateCountdownDisplay() {
+export function updateCountdownDisplay(includeAcquisition = false) {
     refreshConnectionState();
+    const refreshStatus = includeAcquisition ? updateAcquisitionStatus : updateMiniFreshness;
     if (!isBroadcastRoom()) {
         ['auto-status', 'expanded-countdown', 'control-next-scan'].forEach(function(id) {
             var element = document.getElementById(id);
             if (element) { element.textContent = 'Open a room'; element.title = 'Tracking is inactive on this page. Library and saved-file Replay remain available.'; element.style.color = 'var(--panel-muted)'; }
         });
-        updateMiniFreshness();
+        refreshStatus();
         return;
     }
     if (checkAbsenceStop()) return;
-    var policy = readRequestPolicy();
+    const status = readRequestStatus(), {policy, deadline, message: policyMessage} = status;
     if (policy.blocked && runtime.isAutoRefreshOn) pauseForAccessRestriction();
-    var policyMessage = requestPolicyMessage(policy);
-    refreshAcquisitionCountdown(Date.now(), effectiveRequestDeadline(policy), runtime.isAutoRefreshOn);
-    updateMiniFreshness();
+    refreshAcquisitionCountdown(Date.now(), deadline, runtime.isAutoRefreshOn);
+    refreshStatus(status);
     var fallbackWait = getDOMFallbackWaitSeconds(getModelName());
     var timingTitle = 'Next API attempt after the countdown. ' + (fallbackWait > 0 ?
         'DOM fallback eligible in ' + fallbackWait + 's if the API fails.' :
@@ -281,7 +285,7 @@ export function updateCountdownDisplay() {
             if (!el) return;
             el.textContent = policyMessage; el.style.color = 'var(--panel-warning)';
             el.title = policyMessage + requestFailureExplanation(policy) + (policy.blocked ? '. Automatic scans stopped. After resolving access, use Resume to retry.' :
-                '. No API or DOM acquisition before ' + new Date(effectiveRequestDeadline(policy)).toLocaleString() + '.');
+                '. No API or DOM acquisition before ' + new Date(deadline).toLocaleString() + '.');
         });
         return;
     }
@@ -317,13 +321,13 @@ export function adjustTimer(delta) {
 
 export function startCountdown() {
     stopAcquisitionClock('countdownInterval');
-    if (!isBroadcastRoom() || runtime.isStopped) return;
+    if (!isRoomSessionCurrent() || runtime.isStopped) return;
     if (!runtime.nextScanAt) resetCountdown();
     updateCountdownDisplay();
     if (runtime.isStopped) return;
     startAcquisitionClock('countdownInterval', function() {
-        if (!runtime.isAutoRefreshOn || runtime.isScanning) return;
-        updateCountdownDisplay();
+        if (!runtime.isAutoRefreshOn || runtime.isScanning || !isRoomSessionCurrent()) return;
+        updateCountdownDisplay(true);
         if (isBrowserOffline()) return;
         if (runtime.countdownSeconds <= 0) {
             lifecycleEffects.scan(true);
@@ -336,20 +340,19 @@ export function stopCountdown() {
 }
 
 export function pauseAutoRefresh() {
-    if (runtime.isStopped) return;
+    if (runtime.isStopped || !isRoomSessionCurrent()) return;
     if (isAbsencePaused()) { invalidateAcquisition(); }
     pauseSessionRecording(Date.now());
     stopCountdown();
     stopTrackingTimer();
     updateTrackingTimer();
     updateStopControls();
-    updateCountdownDisplay();
-    updateAcquisitionStatus();
+    updateCountdownDisplay(true);
     saveSession(getModelName());
 }
 
 export function toggleAutoRefresh() {
-    if (!isBroadcastRoom()) { updateStopControls(); updateCountdownDisplay(); return; }
+    if (!isRoomSessionCurrent()) return;
     if (runtime.isStopped) { startNewSession(); return; }
     if (checkAbsenceStop()) return;
     var overridingAbsence = isAbsencePaused();
@@ -387,7 +390,7 @@ function refreshConnectionState() {
         return;
     }
     var room = getModelName();
-    if (!isBroadcastRoom() || location.href !== runtime.lastUrl || runtime.activeSessionStorageKey !== getStorageKey(room) ||
+    if (!isRoomSessionCurrent(room) ||
         runtime.isStopped || !runtime.isAutoRefreshOn || runtime.isPaused && !isAbsencePaused()) return;
     var policy = readRequestPolicy();
     if (policy.blocked) return;
@@ -399,7 +402,7 @@ function refreshConnectionState() {
 }
 
 export function initializeConnectionRecovery() {
-    var changed = function() { updateCountdownDisplay(); updateAcquisitionStatus(); };
+    var changed = function() { updateCountdownDisplay(true); };
     window.addEventListener('offline', changed);
     window.addEventListener('online', changed);
 }

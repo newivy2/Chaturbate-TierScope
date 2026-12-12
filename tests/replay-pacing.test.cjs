@@ -4,6 +4,10 @@ const {harness, source} = require('./helpers/harness.cjs');
 
 const instrumented = source.replace('downloadTrackingReport: downloadTrackingReport,', `
   __replay: {captureSessionFile, openSessionReplay, togglePlayback, scrubPlayback, setPlaybackSpeed,
+    observeOptions(onRefresh) {
+      initializePresentation({refreshOptions() {onRefresh(); updatePanelOptions();},
+        refreshReplayAvailability: updateReplayAvailability, refreshCountdown: updateCountdownDisplay});
+    },
     state: () => ({index: getPlaybackSampleIndex(playback.snapshot, playback.positionMs, playback.stepIndex),
       position: playback.positionMs, playing: playback.playing, duration: playback.snapshot.replayDurationMs,
       samplePosition: playback.samplePosition, speed: playback.speed,
@@ -49,6 +53,47 @@ for (const imported of [false, true]) {
     assert.deepEqual(clean(h.t.state().history), history, 'playback must not rewrite live history');
   });
 }
+
+test('replay keeps option refreshes independent of animation ticks and current on saves and source changes', () => {
+  const h = recorded(), replay = h.api.__replay;
+  const file = {...clean(replay.captureSessionFile()), room: 'file_room'};
+  let refreshes = 0;
+  replay.observeOptions(() => refreshes++);
+  assert(h.t.enterPlayback());
+  assert.equal(refreshes, 1);
+  assert.equal(h.e('playback-label').textContent, 'PLAYBACK');
+  assert.match(h.e('playback-play').title, /Pause playback/);
+  const get = h.context.GM_getValue;
+  let reads = 0;
+  h.context.GM_getValue = (...args) => { reads++; return get(...args); };
+  for (let tick = 0; tick < 19; tick++) {
+    h.advance(50);
+    assert(h.t.tickPlayback());
+  }
+  assert.equal(reads, 0, 'intermediate frames move the cursor without reading storage');
+  assert(Math.abs(Number(h.e('playback-scrubber').value) - 0.95) < 1e-9);
+  assert.equal(h.e('playback-previous').disabled, true);
+  h.advance(50);
+  assert(h.t.tickPlayback());
+  assert.equal(replay.state().index, 1);
+  assert.equal(h.e('playback-previous').disabled, false);
+  assert.match(h.e('playback-position').title, /Sample 2 of 4/);
+  assert.equal(refreshes, 1, 'a sample boundary updates counts without refreshing Library controls');
+  h.t.saveSession('testroom');
+  assert.equal(refreshes, 2);
+  assert(replay.openSessionReplay(file));
+  assert.equal(h.e('playback-label').textContent, 'FILE REPLAY');
+  assert.match(h.e('session-file-info').textContent, /file_room/);
+  assert.equal(h.e('playback-previous').disabled, true);
+  const before = refreshes;
+  replay.togglePlayback();
+  h.advance(500);
+  assert(h.t.tickPlayback());
+  assert.equal(refreshes, before);
+  assert.equal(h.e('playback-scrubber').value, '0.5');
+  h.t.leavePlayback();
+  assert.equal(h.e('session-file-info').style.display, 'none');
+});
 
 test('replay pause, speed changes, scrubbing, and stepping preserve sample progress', () => {
   const h = recorded(), replay = h.api.__replay;

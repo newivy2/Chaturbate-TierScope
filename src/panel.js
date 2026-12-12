@@ -1,4 +1,5 @@
 import { selectScanInterval } from './acquisition-state.js';
+import { isRoomSessionCurrent } from './acquisition-context.js';
 import { CHART_RANGES } from './chart-ranges.js';
 import { hideChartTooltip } from './chart-view.js';
 import { bindPanelOptions } from './files.js';
@@ -305,12 +306,15 @@ export function createPanel() {
     var btnControlAuto = document.getElementById('btn-control-auto');
     var opacitySlider = document.getElementById('opacity-slider');
 
-    if (btnMainReset) btnMainReset.addEventListener('click', resetAllTracking);
-    if (btnControlAuto) btnControlAuto.addEventListener('click', toggleAutoRefresh);
+    const panelGeneration = runtime.initGuard;
+    const currentRoom = () => panelGeneration === runtime.initGuard && isRoomSessionCurrent();
+    const toggleTracking = () => { if (currentRoom()) toggleAutoRefresh(); };
+    if (btnMainReset) btnMainReset.addEventListener('click', () => { if (currentRoom()) resetAllTracking(); });
+    if (btnControlAuto) btnControlAuto.addEventListener('click', toggleTracking);
     document.getElementById('btn-control-stop').onclick = function() {
-        if (runtime.isStopped) return;
+        if (runtime.isStopped || !currentRoom()) return;
         if (!confirm('Stop this session?\n\nHistory will remain available for Replay and downloads, but this session cannot be resumed. Starting again begins a new session.')) return;
-        stopTracking('manual');
+        if (currentRoom()) stopTracking('manual');
     };
     updateContainerOpacity(runtime.panelBackgroundPercent);
     if (opacitySlider) {
@@ -383,7 +387,7 @@ export function createPanel() {
     }
     if (btnToggle) btnToggle.onclick = toggleView;
     if (btnExpand) btnExpand.onclick = toggleView;
-    if (btnAuto) btnAuto.onclick = toggleAutoRefresh;
+    if (btnAuto) btnAuto.onclick = toggleTracking;
     if (btnTimerDown) btnTimerDown.onclick = function() { adjustTimer(-10); };
     if (btnTimerUp) btnTimerUp.onclick = function() { adjustTimer(10); };
 

@@ -1,4 +1,4 @@
-import { readRequestPolicy, requestFailureExplanation, requestPolicyMessage } from './request-policy.js';
+import { readRequestStatus, requestFailureExplanation } from './request-policy.js';
 import { isBrowserOffline } from './connection-status.js';
 import { automaticLibraryWarning } from './automatic-library.js';
 import { runtime } from './runtime.js';
@@ -7,7 +7,7 @@ import { getSessionSaveState, sessionSaveWarningModel } from './session-health.j
 import { absencePauseDescription, getEffectiveScanIntervalSeconds, isAbsencePaused, stopDescription } from './session-selectors.js';
 import { formatSampleAge, getModelName, isBroadcastRoom } from './utils.js';
 
-export function buildAcquisitionStatusModel() {
+export function buildAcquisitionStatusModel(status) {
     var model = {text: '', title: '', color: null, saveWarning: false};
     if (!isBroadcastRoom()) return {...model, text: 'No room', title: 'Live tracking is inactive on this page. Open a broadcast room to track; Library and saved-file Replay remain available.'};
     var warning = sessionSaveWarningModel(getSessionSaveState(getModelName())) || automaticLibraryWarning(getModelName()) || presentationWarningModel(runtime.history, runtime.initGuard, location.href);
@@ -24,7 +24,7 @@ export function buildAcquisitionStatusModel() {
     }
     if (runtime.isAutoRefreshOn && isBrowserOffline()) return {...model, text: 'No connection',
         title: 'The browser reports offline. Scans are suspended; the last valid sample is retained. Tracking time continues.', color: 'var(--panel-warning)'};
-    var policy = readRequestPolicy(), policyMessage = requestPolicyMessage(policy);
+    const {policy, message: policyMessage} = status || readRequestStatus();
     if (policyMessage) {
         var sample = runtime.lastAcceptedAcquisition || runtime.restoredDisplayFrame;
         model.text = policyMessage;
@@ -56,7 +56,7 @@ export function buildAcquisitionStatusModel() {
     return model;
 }
 
-export function buildFreshnessModel() {
+export function buildFreshnessModel(status) {
     var model = {text: '', title: '', color: null, saveWarning: false};
     if (!isBroadcastRoom()) return {...model, text: 'No room', title: 'Live tracking is inactive on this page. Open a broadcast room to track; Library and saved-file Replay remain available.'};
     var warning = sessionSaveWarningModel(getSessionSaveState(getModelName())) || automaticLibraryWarning(getModelName()) || presentationWarningModel(runtime.history, runtime.initGuard, location.href);
@@ -68,7 +68,7 @@ export function buildFreshnessModel() {
     if (runtime.isAutoRefreshOn && isBrowserOffline()) return {...model, text: 'No connection',
         title: 'The browser reports offline. Scans are suspended; the last valid sample is retained. Tracking time continues.', color: 'var(--panel-warning)'};
     if (isAbsencePaused() && !runtime.sessionStorageNotice) {
-        var waitingPolicy = requestPolicyMessage(readRequestPolicy());
+        var waitingPolicy = (status || readRequestStatus()).message;
         model.text = waitingPolicy || 'Auto-paused';
         model.title = absencePauseDescription() + (waitingPolicy ? ' ' + waitingPolicy + '.' : ' Next return check: ' + runtime.countdownSeconds + 's.');
         model.color = 'var(--panel-warning)';
@@ -79,7 +79,7 @@ export function buildFreshnessModel() {
     model.text = runtime.sessionStorageNotice ? 'Local only' : (runtime.isAutoRefreshOn ? source : 'Paused') +
         (sample ? ' · ' + formatSampleAge(sample.timestamp) : '');
     model.color = runtime.sessionStorageNotice ? 'var(--panel-warning)' : runtime.isAutoRefreshOn ? 'var(--panel-muted)' : 'var(--panel-paused)';
-    var policy = readRequestPolicy(), policyMessage = requestPolicyMessage(policy);
+    const {policy, message: policyMessage} = status || readRequestStatus();
     if (policyMessage && !runtime.sessionStorageNotice) { model.text = policyMessage; model.color = 'var(--panel-warning)'; }
     if (!policyMessage && runtime.isAutoRefreshOn && getEffectiveScanIntervalSeconds() > runtime.scanIntervalSeconds) {
         model.text = 'Reduced · ' + getEffectiveScanIntervalSeconds() / 60 + 'm';

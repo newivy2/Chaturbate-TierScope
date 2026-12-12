@@ -172,6 +172,26 @@ const file=(name,data)=>({name,mimeType:'application/json',buffer:Buffer.from(JS
   await page.click('#tools-refresh-library');assert.equal(await page.locator('.tools-row').count(),0);
   assert.match(await page.locator('#tools-content').textContent(),/1 unreadable library record/);
   await sibling.evaluate(([key,value])=>localStorage.setItem(key,value),[storedKey,originalRaw]);await sibling.close();
+  // A temporary access failure must never offer to remove a healthy record.
+  await page.evaluate(key=>{
+   const get=GM_getValue;
+   window.GM_getValue=(k,d)=>{
+    if(k===key){window.GM_getValue=get;throw Error('Transient read failure');}
+    return get(k,d);
+   };
+  },storedKey);
+  await page.click('#tools-refresh-library');
+  const cleanup=page.getByRole('button',{name:/Remove unreadable library records/});
+  assert(await cleanup.isDisabled());
+  assert.equal(await page.evaluate(key=>localStorage.getItem(key),storedKey),originalRaw);
+  // Repairing an invalid record after rendering also protects grouped copies.
+  const repairedKey='tierscope:library:v1:repaired';
+  await page.evaluate(key=>GM_setValue(key,'{bad'),repairedKey);
+  await page.click('#tools-refresh-library');assert(await cleanup.isEnabled());
+  await page.evaluate(([key,raw])=>localStorage.setItem(key,raw),[repairedKey,originalRaw]);
+  page.once('dialog',dialog=>dialog.accept());await cleanup.click();
+  assert.equal(await page.evaluate(()=>ViewerTracker.__tools.library().entries[0].records.length),2);
+  await page.evaluate(key=>GM_deleteValue(key),repairedKey);
   await page.click('#tools-refresh-library');assert.equal(await page.locator('.tools-folder').count(),1);
   // A damaged entry must not trap healthy recordings or disappear from storage.
   const damagedKey='tierscope:library:v1:damaged';

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         TierScope - Chaturbate Viewers Visualizer
 // @namespace    http://tampermonkey.net/
-// @version      3.34.0
+// @version      3.35.0
 // @description  TierScope - Viewer visualizer with trend tracking, reports, and GIF export
 // @author       newivy
 // @match        https://chaturbate.com/*
@@ -914,11 +914,14 @@ underlying system, so should run in the browser, Node, or Plask.
       policyStorageRevision: acquisitionState.requestPolicyStorageRevision
     });
   }
-  function acquisitionContextIsCurrent(context, url) {
-    return context.epoch === acquisitionState.scanEpoch && context.generation === acquisitionState.initGuard && context.url === url;
+  function ownsAcquisition(context) {
+    return context.epoch === acquisitionState.scanEpoch && context.generation === acquisitionState.initGuard;
   }
-  function finishAcquisition(context, url) {
-    if (!acquisitionContextIsCurrent(context, url)) return false;
+  function acquisitionContextIsCurrent(context, url) {
+    return ownsAcquisition(context) && context.url === url;
+  }
+  function finishAcquisition(context) {
+    if (!acquisitionState.isScanning || !ownsAcquisition(context)) return false;
     acquisitionState.isScanning = false;
     acquisitionState.isWaitingForRequest = false;
     acquisitionState.connectionRecoveryAt = 0;
@@ -1320,6 +1323,54 @@ underlying system, so should run in the browser, Node, or Plask.
     return { cleared, changed, failed };
   }
 
+  // src/utils.js
+  function getTierMarker(tier) {
+    var config = runtime.TIERS[tier];
+    if (tier === "female-trans") return config.name;
+    return '<span role="img" aria-label="' + config.name + '" title="' + config.name + '" style="display:inline-block;width:10px;height:10px;border-radius:50%;vertical-align:middle;background:' + config.color + ';"></span>';
+  }
+  function log(msg) {
+    diagnostic("log", msg);
+  }
+  function getModelNameFromUrl(url) {
+    return roomFromUrl(url) || "unknown";
+  }
+  function isBroadcastRoom() {
+    return roomFromUrl(location.href) !== null;
+  }
+  function formatElapsedTime(ms) {
+    ms = Math.max(0, ms);
+    var totalSeconds = Math.floor(ms / 1e3);
+    var hours = Math.floor(totalSeconds / 3600);
+    var minutes = Math.floor(totalSeconds % 3600 / 60);
+    var seconds = totalSeconds % 60;
+    return (hours < 10 ? "0" : "") + hours + ":" + (minutes < 10 ? "0" : "") + minutes + ":" + (seconds < 10 ? "0" : "") + seconds;
+  }
+  function formatDateTime(timestamp3) {
+    return new Date(timestamp3).toLocaleString();
+  }
+  function formatSampleAge(timestamp3) {
+    var seconds = Math.max(0, Math.floor((Date.now() - timestamp3) / 1e3));
+    if (seconds < 60) return seconds + "s";
+    var minutes = Math.floor(seconds / 60);
+    if (minutes < 60) return minutes + "m";
+    var hours = Math.floor(minutes / 60);
+    if (hours < 24) return hours + "h" + (minutes % 60 ? " " + minutes % 60 + "m" : "");
+    var days = Math.floor(hours / 24);
+    return days + "d" + (hours % 24 ? " " + hours % 24 + "h" : "");
+  }
+  function getModelName() {
+    return getModelNameFromUrl(location.href);
+  }
+
+  // src/acquisition-context.js
+  function isRoomSessionCurrent(room2 = getModelName()) {
+    return location.href === runtime.lastUrl && room2 !== "unknown" && runtime.activeSessionStorageKey === getStorageKey(room2);
+  }
+  function isAcquisitionCurrent(context) {
+    return acquisitionContextIsCurrent(context, location.href) && isRoomSessionCurrent(context.room);
+  }
+
   // src/high-feedback.js
   function setAllTimeActionStatus(message, replayLabel) {
     var status = document.getElementById("all-time-action-status");
@@ -1627,6 +1678,7 @@ underlying system, so should run in the browser, Node, or Plask.
     if (liveSessionState.isStopped) return false;
     if (liveSessionState.sessionStartedAt === null) liveSessionState.sessionStartedAt = now;
     if (liveSessionState.isPaused) {
+      if (liveSessionState.history.timestamps.length) liveSessionState.pendingHistoryGap = true;
       liveSessionState.isPaused = false;
       liveSessionState.trackingStartTime = now - liveSessionState.pausedElapsedTime;
     } else if (!liveSessionState.trackingStartTime) liveSessionState.trackingStartTime = now;
@@ -1727,46 +1779,6 @@ underlying system, so should run in the browser, Node, or Plask.
       Object.freeze(value);
     }
     return value;
-  }
-
-  // src/utils.js
-  function getTierMarker(tier) {
-    var config = runtime.TIERS[tier];
-    if (tier === "female-trans") return config.name;
-    return '<span role="img" aria-label="' + config.name + '" title="' + config.name + '" style="display:inline-block;width:10px;height:10px;border-radius:50%;vertical-align:middle;background:' + config.color + ';"></span>';
-  }
-  function log(msg) {
-    diagnostic("log", msg);
-  }
-  function getModelNameFromUrl(url) {
-    return roomFromUrl(url) || "unknown";
-  }
-  function isBroadcastRoom() {
-    return roomFromUrl(location.href) !== null;
-  }
-  function formatElapsedTime(ms) {
-    ms = Math.max(0, ms);
-    var totalSeconds = Math.floor(ms / 1e3);
-    var hours = Math.floor(totalSeconds / 3600);
-    var minutes = Math.floor(totalSeconds % 3600 / 60);
-    var seconds = totalSeconds % 60;
-    return (hours < 10 ? "0" : "") + hours + ":" + (minutes < 10 ? "0" : "") + minutes + ":" + (seconds < 10 ? "0" : "") + seconds;
-  }
-  function formatDateTime(timestamp3) {
-    return new Date(timestamp3).toLocaleString();
-  }
-  function formatSampleAge(timestamp3) {
-    var seconds = Math.max(0, Math.floor((Date.now() - timestamp3) / 1e3));
-    if (seconds < 60) return seconds + "s";
-    var minutes = Math.floor(seconds / 60);
-    if (minutes < 60) return minutes + "m";
-    var hours = Math.floor(minutes / 60);
-    if (hours < 24) return hours + "h" + (minutes % 60 ? " " + minutes % 60 + "m" : "");
-    var days = Math.floor(hours / 24);
-    return days + "d" + (hours % 24 ? " " + hours % 24 + "h" : "");
-  }
-  function getModelName() {
-    return getModelNameFromUrl(location.href);
   }
 
   // src/playback-data.js
@@ -2651,8 +2663,12 @@ underlying system, so should run in the browser, Node, or Plask.
     writeRequestPolicy(policy);
     return policy;
   }
-  function effectiveRequestDeadline(policy) {
-    return Math.max(requestRetryDeadline(policy, runtime.connectionRecoveryAt), requestCoordinator.deadline());
+  function effectiveRequestDeadline(policy, sharedUntil = requestCoordinator.deadline()) {
+    return Math.max(requestRetryDeadline(policy, runtime.connectionRecoveryAt), sharedUntil);
+  }
+  function readRequestStatus() {
+    const policy = readRequestPolicy(), sharedUntil = requestCoordinator.deadline();
+    return { policy, deadline: effectiveRequestDeadline(policy, sharedUntil), message: requestPolicyMessage(policy, sharedUntil) };
   }
   function clearRequestFailures(revision, storageRevision) {
     readRequestPolicy();
@@ -2662,14 +2678,14 @@ underlying system, so should run in the browser, Node, or Plask.
     } catch (error) {
     }
   }
-  function requestPolicyMessage(policy) {
+  function requestPolicyMessage(policy, sharedUntil = requestCoordinator.deadline()) {
     if (policy.blocked) return "Access denied (" + policy.blocked + ")";
-    var sharedWait = requestCoordinator.deadline() > Date.now();
+    var sharedWait = sharedUntil > Date.now();
     if (!runtime.isAutoRefreshOn && policy.connectionFailures && responseRetryDeadline(policy) <= Date.now() && !sharedWait) return "";
-    var seconds = Math.max(0, Math.ceil((effectiveRequestDeadline(policy) - Date.now()) / 1e3));
+    var seconds = Math.max(0, Math.ceil((effectiveRequestDeadline(policy, sharedUntil) - Date.now()) / 1e3));
     if (!seconds) return "";
     var connection = !sharedWait && responseRetryDeadline(policy) <= Date.now() && (runtime.connectionRecoveryAt || policy.connectionFailures);
-    return (policy.status === 429 && responseRetryDeadline(policy) > Date.now() ? "Rate limited · " : sharedWait && requestCoordinator.deadline() > requestRetryDeadline(policy, runtime.connectionRecoveryAt) ? "API cooldown · " : connection ? runtime.connectionRecoveryAt ? "Reconnecting · " : "Connection · " : "Retry in ") + (seconds >= 60 ? Math.ceil(seconds / 60) + "m" : seconds + "s");
+    return (policy.status === 429 && responseRetryDeadline(policy) > Date.now() ? "Rate limited · " : sharedWait && sharedUntil > requestRetryDeadline(policy, runtime.connectionRecoveryAt) ? "API cooldown · " : connection ? runtime.connectionRecoveryAt ? "Reconnecting · " : "Connection · " : "Retry in ") + (seconds >= 60 ? Math.ceil(seconds / 60) + "m" : seconds + "s");
   }
   function requestFailureExplanation(policy) {
     if (responseRetryDeadline(policy) <= Date.now()) return "";
@@ -2921,7 +2937,7 @@ underlying system, so should run in the browser, Node, or Plask.
           return value > selected.rank[i] && rank.slice(0, i).every(function(v, j) {
             return v === selected.rank[j];
           });
-        })) selected = { record, rank };
+        })) selected = { record, rank, recordKey: candidate };
       } catch (error) {
         warnings.push(candidate + ": " + error.message);
       }
@@ -2933,7 +2949,8 @@ underlying system, so should run in the browser, Node, or Plask.
       if (previous.indexOf(warning) === -1) log("Saved record skipped and retained: " + warning);
     });
     runtime.sessionRecordWarnings.set(key, warnings);
-    return metadata ? selected == null ? void 0 : selected.record : selected == null ? void 0 : selected.record.raw;
+    if (!metadata) return selected == null ? void 0 : selected.record.raw;
+    return selected && __spreadProps(__spreadValues({}, selected.record), { recordKey: selected.recordKey });
   }
   function determineStorageSchema(data) {
     if (!isStorageObject(data)) throw new Error("Saved session must be an object");
@@ -3060,7 +3077,8 @@ underlying system, so should run in the browser, Node, or Plask.
     normalized.sessionHighs = {};
     runtime.STORAGE_HISTORY_SERIES.forEach(function(key) {
       if (data.sessionHighs && data.sessionHighs[key]) {
-        normalized.sessionHighs[key] = Object.assign({}, data.sessionHighs[key]);
+        const { value: value2, time } = data.sessionHighs[key];
+        normalized.sessionHighs[key] = { value: value2, time };
       } else {
         var values = normalized.history[key];
         var value = Math.max.apply(null, [0].concat(values));
@@ -3107,7 +3125,9 @@ underlying system, so should run in the browser, Node, or Plask.
       runtime.sessionStorageStatus.set(key, status);
       if (!restore) return status;
       const parsed = JSON.parse(raw);
-      return __spreadProps(__spreadValues({}, status), { data: normalizeStoredSession(migrateStoredSession(parsed, determineStorageSchema(parsed))) });
+      const data = normalizeStoredSession(migrateStoredSession(parsed, determineStorageSchema(parsed)));
+      const recordKey = selected.recordKey !== key && selected.roomEpoch === runtime.activeRoomEpoch && parsed.sessionStartedAt === data.sessionStartedAt ? selected.recordKey : null;
+      return __spreadProps(__spreadValues({}, status), { data, recordKey });
     } catch (e) {
       return protectSessionStorage(key, e.message, producerVersion);
     }
@@ -3177,6 +3197,7 @@ underlying system, so should run in the browser, Node, or Plask.
       const recordKey = roomTabPrefix(key) + tabRecord.id;
       const written = !hasLegacyViewerNames(saveData) && hasStorageField(saveData, "schemaVersion") ? { key: recordKey, record: savedCandidate(saveData, raw) } : null;
       GM_setValue(recordKey, raw);
+      if (GM_getValue(recordKey, null) !== raw) throw new Error("Could not verify the saved session.");
       tabRecord.savedAt = Date.now();
       runtime.tabRecords.set(key, tabRecord);
       runtime.sessionStorageStatus.set(key, { protected: false, raw, producerVersion: saveData.producerVersion, legacy: false, written });
@@ -3344,9 +3365,81 @@ underlying system, so should run in the browser, Node, or Plask.
   }
   function createLibraryReader() {
     const cache = /* @__PURE__ */ new Map();
-    return { read: (prepared) => readSessionLibrary(cache, prepared), prepare: (current) => prepareLibraryRecords(cache, current), clear: () => cache.clear() };
+    let recent = /* @__PURE__ */ new Map();
+    function readRecent(at, windowMs) {
+      const next = /* @__PURE__ */ new Map(), eligible = /* @__PURE__ */ new Set(), cutoff = Math.max(0, at - windowMs);
+      let errors = 0, retained = 0;
+      for (const key of GM_listValues()) {
+        if (!key.startsWith(LIBRARY_PREFIX)) continue;
+        const before = recent.get(key);
+        let item;
+        try {
+          const raw = GM_getValue(key, void 0);
+          if (raw === void 0) continue;
+          if (before && before.raw === raw) item = before;
+          else if (typeof raw === "string") {
+            const cached = cache.get(key);
+            const { data } = (cached == null ? void 0 : cached.raw) === raw ? cached : readLibraryRecord(key, raw);
+            if (data) {
+              const times = data.archive.session.history.timestamps;
+              let first = Infinity, last = -Infinity;
+              for (const time of times) {
+                first = Math.min(time, first);
+                last = Math.max(time, last);
+              }
+              item = {
+                raw,
+                group: librarySessionKey(data.archive),
+                first,
+                last,
+                data: first <= at && last >= cutoff ? data : null
+              };
+            }
+          }
+        } catch (_) {
+        }
+        if (!item) {
+          errors++;
+          if (!before) continue;
+          item = before;
+          retained++;
+        }
+        next.set(key, item);
+        if (item.first <= at && item.last >= cutoff) eligible.add(item.group);
+      }
+      const entries = [], sessions = /* @__PURE__ */ new Map();
+      for (const [key, item] of next) {
+        if (!eligible.has(item.group)) {
+          item.data = null;
+          continue;
+        }
+        if (!item.data) item.data = readLibraryRecord(key, item.raw).data;
+        if (!item.data) throw new Error("A saved recording could not be restored.");
+        freezeLibraryRecord(item.data);
+        groupLibraryRecord(entries, sessions, key, item.raw, item.data);
+      }
+      recent = next;
+      return { entries, errors, retained };
+    }
+    return {
+      read: (prepared) => readSessionLibrary(cache, prepared),
+      prepare: (current) => prepareLibraryRecords(cache, current),
+      readRecent,
+      clear() {
+        cache.clear();
+        recent.clear();
+      }
+    };
+  }
+  function freezeLibraryRecord(data) {
+    if (!Object.isFrozen(data)) {
+      for (const values of Object.values(data.archive.session.history)) Object.freeze(values);
+      freezeRecordingData(data);
+    }
+    return data;
   }
   function readLibraryRecord(key, raw) {
+    var _a, _b, _c;
     let bytes;
     try {
       bytes = new TextEncoder().encode(typeof raw === "string" ? raw : JSON.stringify(raw)).byteLength;
@@ -3355,6 +3448,7 @@ underlying system, so should run in the browser, Node, or Plask.
     }
     try {
       const id = key.slice(LIBRARY_PREFIX.length), record = JSON.parse(raw);
+      if ((record == null ? void 0 : record.schemaVersion) > 1 || ((_a = record == null ? void 0 : record.archive) == null ? void 0 : _a.formatVersion) > runtime.SESSION_FILE_VERSION || ((_c = (_b = record == null ? void 0 : record.archive) == null ? void 0 : _b.session) == null ? void 0 : _c.schemaVersion) > runtime.STORAGE_SCHEMA_VERSION) return { raw, bytes, data: null };
       if (record.schemaVersion !== 1 || !Number.isSafeInteger(record.addedAt) || record.addedAt < 0) throw new Error("Invalid library record.");
       libraryRecordKey(id);
       const lineage = record.lineage === void 0 ? id : record.lineage;
@@ -3367,7 +3461,7 @@ underlying system, so should run in the browser, Node, or Plask.
         archive: validateSessionFile(record.archive)
       }) };
     } catch (_) {
-      return { raw, bytes, data: null };
+      return { raw, bytes, data: null, malformed: raw === null || ["string", "number", "boolean"].includes(typeof raw) };
     }
   }
   var libraryTask = () => new Promise((resolve) => setTimeout(resolve, 0));
@@ -3405,8 +3499,25 @@ underlying system, so should run in the browser, Node, or Plask.
     }
     return prepared;
   }
+  function groupLibraryRecord(entries, sessions, key, raw, data) {
+    const id = key.slice(LIBRARY_PREFIX.length);
+    const entry = __spreadProps(__spreadValues({ id }, data), { records: [{ key, value: raw }] });
+    const sessionKey = librarySessionKey(entry.archive), siblings = sessions.get(sessionKey) || [];
+    const match = findLibraryMatch(siblings, entry.archive);
+    if (match) {
+      const previous = match.entry;
+      const records = previous.records.concat(entry.records), addedAt = Math.min(previous.addedAt, entry.addedAt);
+      if (match.order === 1) Object.assign(previous, entry);
+      previous.records = records;
+      previous.addedAt = addedAt;
+    } else {
+      entries.push(entry);
+      siblings.push(entry);
+      sessions.set(sessionKey, siblings);
+    }
+  }
   function readSessionLibrary(cache = null, prepared = null) {
-    const entries = [], damaged = [], unavailable = [], sessions = /* @__PURE__ */ new Map();
+    const entries = [], damaged = [], unavailable = [], malformed = [], sessions = /* @__PURE__ */ new Map();
     let bytes = 0, cachedBytes = 0, cachedCount = 0;
     let keys;
     try {
@@ -3439,7 +3550,7 @@ underlying system, so should run in the browser, Node, or Plask.
         continue;
       }
       const hint = prepared == null ? void 0 : prepared.get(key);
-      const { bytes: recordBytes, data } = cached || ((hint == null ? void 0 : hint.raw) === raw ? hint : readLibraryRecord(key, raw));
+      const { bytes: recordBytes, data, malformed: invalid } = cached || ((hint == null ? void 0 : hint.raw) === raw ? hint : readLibraryRecord(key, raw));
       if (recordBytes === null) {
         damaged.push(key);
         unavailable.push(key);
@@ -3448,41 +3559,25 @@ underlying system, so should run in the browser, Node, or Plask.
       bytes += recordBytes;
       if (!data) {
         damaged.push(key);
+        if (invalid) malformed.push({ key, value: raw });
         continue;
       }
       try {
-        const id = key.slice(LIBRARY_PREFIX.length);
         if (cache) {
           if (typeof raw === "string" && cachedCount < LIBRARY_CACHE_MAX_COUNT && cachedBytes + recordBytes <= LIBRARY_CACHE_MAX_BYTES) {
-            if (!cached) {
-              for (const values of Object.values(data.archive.session.history)) Object.freeze(values);
-              cache.set(key, { raw, bytes: recordBytes, data: freezeRecordingData(data) });
-            }
+            if (!cached) cache.set(key, { raw, bytes: recordBytes, data: freezeLibraryRecord(data) });
             cachedBytes += recordBytes;
             cachedCount++;
           } else cache.delete(key);
         }
-        const entry = __spreadProps(__spreadValues({ id }, data), { records: [{ key, value: raw }] });
-        const sessionKey = librarySessionKey(entry.archive), siblings = sessions.get(sessionKey) || [];
-        const match = findLibraryMatch(siblings, entry.archive);
-        if (match) {
-          const previous = match.entry;
-          const records = previous.records.concat(entry.records), addedAt = Math.min(previous.addedAt, entry.addedAt);
-          if (match.order === 1) Object.assign(previous, entry);
-          previous.records = records;
-          previous.addedAt = addedAt;
-        } else {
-          entries.push(entry);
-          siblings.push(entry);
-          sessions.set(sessionKey, siblings);
-        }
+        groupLibraryRecord(entries, sessions, key, raw, data);
       } catch (error) {
         if (cache) cache.delete(key);
         damaged.push(key);
       }
     }
     entries.sort((a, b) => b.archive.session.history.timestamps[0] - a.archive.session.history.timestamps[0] || b.addedAt - a.addedAt || a.id.localeCompare(b.id));
-    return { entries, damaged, unavailable, bytes, count: entries.length + damaged.length };
+    return { entries, damaged, unavailable, malformed, bytes, count: entries.length + damaged.length };
   }
   function planLibraryAdditions(incoming, library = readSessionLibrary()) {
     return planLibraryChanges(incoming, library).writes;
@@ -3564,22 +3659,34 @@ underlying system, so should run in the browser, Node, or Plask.
   function removeLibrarySession(id) {
     const key = libraryRecordKey(id), state = readSessionLibrary();
     const entry = state.entries.find((entry2) => entry2.records.some((record) => record.key === key));
-    if (!entry) {
-      if (state.damaged.includes(key)) GM_deleteValue(key);
-      return;
-    }
+    if (!entry) throw new Error("This session changed or is unavailable. Refresh the list.");
     for (const record of entry.records) if (GM_getValue(record.key, null) === record.value) GM_deleteValue(record.key);
+  }
+  function removeMalformedLibraryRecords(records) {
+    let removed = 0;
+    for (const { key, value } of records) {
+      try {
+        if (!key.startsWith(LIBRARY_PREFIX) || GM_getValue(key, void 0) !== value) continue;
+        if (!readLibraryRecord(key, value).malformed || GM_getValue(key, void 0) !== value) continue;
+        GM_deleteValue(key);
+        if (GM_getValue(key, void 0) === void 0) removed++;
+      } catch (_) {
+      }
+    }
+    return removed;
   }
   function renameLibrarySession(id, title) {
     return updateLibraryMetadata(id, { title });
   }
-  function updateLibraryMetadata(id, patch) {
+  function updateLibraryMetadata(id, patch, expectedNotes) {
     const limits = readLibraryLimits();
     if (!patch || Object.keys(patch).some((key2) => !["title", "notes"].includes(key2))) throw new Error("Invalid session metadata.");
     const key = libraryRecordKey(id), state = readSessionLibrary();
     if (state.unavailable.length) throw new Error("Some library records could not be read. Refresh the list before editing.");
     const entry = state.entries.find((entry2) => entry2.records.some((record) => record.key === key));
-    if (!entry) throw new Error("This session changed in another tab. Refresh the list.");
+    if (!entry || expectedNotes !== void 0 && entry.notes !== expectedNotes) {
+      throw new Error("This session changed in another tab. Refresh the list.");
+    }
     const clean = __spreadProps(__spreadValues({}, libraryMetadata(__spreadValues(__spreadValues({}, entry), patch))), { title: libraryTitle(patch.title === void 0 ? entry.title : patch.title) });
     const writes = entry.records.map((record) => __spreadProps(__spreadValues({}, record), { next: JSON.stringify(__spreadValues(__spreadValues({}, JSON.parse(record.value)), clean)) }));
     const bytes = state.bytes + writes.reduce((total, write) => total + new Blob([write.next]).size - new Blob([write.value]).size, 0);
@@ -3592,11 +3699,15 @@ underlying system, so should run in the browser, Node, or Plask.
         GM_setValue(write.key, write.next);
       }
       verifyLibraryCapacity();
+      for (const write of writes) verifyLibraryWrite({ key: write.key, value: write.next });
     } catch (error) {
       let failed = false;
       for (const write of touched.reverse()) {
         try {
-          if (GM_getValue(write.key, null) === write.next) GM_setValue(write.key, write.value);
+          if (GM_getValue(write.key, null) === write.next) {
+            GM_setValue(write.key, write.value);
+            verifyLibraryWrite(write);
+          }
         } catch (rollbackError) {
           failed = true;
         }
@@ -3756,7 +3867,7 @@ underlying system, so should run in the browser, Node, or Plask.
   }
 
   // src/status-model.js
-  function buildAcquisitionStatusModel() {
+  function buildAcquisitionStatusModel(status) {
     var model = { text: "", title: "", color: null, saveWarning: false };
     if (!isBroadcastRoom()) return __spreadProps(__spreadValues({}, model), { text: "No room", title: "Live tracking is inactive on this page. Open a broadcast room to track; Library and saved-file Replay remain available." });
     var warning = sessionSaveWarningModel(getSessionSaveState(getModelName())) || automaticLibraryWarning(getModelName()) || presentationWarningModel(runtime.history, runtime.initGuard, location.href);
@@ -3776,7 +3887,7 @@ underlying system, so should run in the browser, Node, or Plask.
       title: "The browser reports offline. Scans are suspended; the last valid sample is retained. Tracking time continues.",
       color: "var(--panel-warning)"
     });
-    var policy = readRequestPolicy(), policyMessage = requestPolicyMessage(policy);
+    const { policy, message: policyMessage } = status || readRequestStatus();
     if (policyMessage) {
       var sample = runtime.lastAcceptedAcquisition || runtime.restoredDisplayFrame;
       model.text = policyMessage;
@@ -3807,7 +3918,7 @@ underlying system, so should run in the browser, Node, or Plask.
     model.title = "Last accepted sample: " + new Date(runtime.lastAcceptedAcquisition.timestamp).toISOString() + ". TierScope and the USERS tab refresh independently.";
     return model;
   }
-  function buildFreshnessModel() {
+  function buildFreshnessModel(status) {
     var model = { text: "", title: "", color: null, saveWarning: false };
     if (!isBroadcastRoom()) return __spreadProps(__spreadValues({}, model), { text: "No room", title: "Live tracking is inactive on this page. Open a broadcast room to track; Library and saved-file Replay remain available." });
     var warning = sessionSaveWarningModel(getSessionSaveState(getModelName())) || automaticLibraryWarning(getModelName()) || presentationWarningModel(runtime.history, runtime.initGuard, location.href);
@@ -3824,7 +3935,7 @@ underlying system, so should run in the browser, Node, or Plask.
       color: "var(--panel-warning)"
     });
     if (isAbsencePaused() && !runtime.sessionStorageNotice) {
-      var waitingPolicy = requestPolicyMessage(readRequestPolicy());
+      var waitingPolicy = (status || readRequestStatus()).message;
       model.text = waitingPolicy || "Auto-paused";
       model.title = absencePauseDescription() + (waitingPolicy ? " " + waitingPolicy + "." : " Next return check: " + runtime.countdownSeconds + "s.");
       model.color = "var(--panel-warning)";
@@ -3834,7 +3945,7 @@ underlying system, so should run in the browser, Node, or Plask.
     var source = runtime.lastAcceptedAcquisition ? runtime.lastAcceptedAcquisition.source : sample ? "Saved" : "No sample";
     model.text = runtime.sessionStorageNotice ? "Local only" : (runtime.isAutoRefreshOn ? source : "Paused") + (sample ? " · " + formatSampleAge(sample.timestamp) : "");
     model.color = runtime.sessionStorageNotice ? "var(--panel-warning)" : runtime.isAutoRefreshOn ? "var(--panel-muted)" : "var(--panel-paused)";
-    var policy = readRequestPolicy(), policyMessage = requestPolicyMessage(policy);
+    const { policy, message: policyMessage } = status || readRequestStatus();
     if (policyMessage && !runtime.sessionStorageNotice) {
       model.text = policyMessage;
       model.color = "var(--panel-warning)";
@@ -4558,7 +4669,7 @@ underlying system, so should run in the browser, Node, or Plask.
     if (runtime.presentationMode !== "PLAYBACK") renderDisplayFrame(buildLiveDisplayFrame());
   }
   function renderDisplayFrame(frame) {
-    presentationEffects.refreshOptions();
+    if (!frame.isPlayback) presentationEffects.refreshOptions();
     paintPanelFrame(buildPanelDisplayModel(frame, { includeHistory: runtime.isMinimized }));
   }
   function updateTrendDisplay() {
@@ -4680,16 +4791,8 @@ underlying system, so should run in the browser, Node, or Plask.
 
   // src/gif.js
   var import_omggif = __toESM(require_omggif(), 1);
-  function createGifSurface(palette) {
-    var canvas = document.createElement("canvas");
-    canvas.width = runtime.GIF_WIDTH;
-    canvas.height = runtime.GIF_HEIGHT;
-    var ctx = canvas.getContext("2d", { alpha: false });
-    if (!ctx) throw new Error("Canvas is unavailable.");
+  function createGifSurface() {
     var pixels = new Uint8Array(runtime.GIF_WIDTH * runtime.GIF_HEIGHT);
-    var colors = palette.map(function(color) {
-      return "#" + color.toString(16).padStart(6, "0");
-    });
     function rect(x, y, width, height, color) {
       x = Math.round(x);
       y = Math.round(y);
@@ -4698,8 +4801,6 @@ underlying system, so should run in the browser, Node, or Plask.
       var left = Math.max(0, x), top = Math.max(0, y);
       var right = Math.min(runtime.GIF_WIDTH, x + width), bottom = Math.min(runtime.GIF_HEIGHT, y + height);
       if (right <= left || bottom <= top) return;
-      ctx.fillStyle = colors[color];
-      ctx.fillRect(left, top, right - left, bottom - top);
       for (var row = top; row < bottom; row++) {
         pixels.fill(color, row * runtime.GIF_WIDTH + left, row * runtime.GIF_WIDTH + right);
       }
@@ -4719,7 +4820,7 @@ underlying system, so should run in the browser, Node, or Plask.
         }
       }
     }
-    return { canvas, pixels, rect, text };
+    return { pixels, rect, text };
   }
   function gifCount(value) {
     value = Math.max(0, Number(value) || 0);
@@ -4743,11 +4844,10 @@ underlying system, so should run in the browser, Node, or Plask.
   function drawGifSparkline(surface, values, lastIndex, color, bounds, times, breaks) {
     var left = bounds.left, top = bounds.top;
     var plotWidth = bounds.width - 2, plotHeight = bounds.height - 2;
-    var minimum = values[0], maximum = values[0];
-    for (var i = 1; i <= lastIndex; i++) {
-      minimum = Math.min(minimum, values[i]);
-      maximum = Math.max(maximum, values[i]);
-    }
+    var plot = buildChartPlot(values, times || values.map(function(_, i) {
+      return i;
+    }), breaks || [], plotWidth, lastIndex);
+    var minimum = plot.min, maximum = plot.max;
     var range = maximum - minimum || 1;
     function y(value) {
       return maximum === minimum ? top + Math.round(plotHeight / 2) : top + plotHeight - Math.round((value - minimum) / range * plotHeight);
@@ -4772,9 +4872,6 @@ underlying system, so should run in the browser, Node, or Plask.
         step++;
       }
     }
-    var plot = buildChartPlot(values, times || values.map(function(_, i2) {
-      return i2;
-    }), breaks || [], plotWidth, lastIndex);
     for (var p = 1; p < plot.points.length; p++) {
       if (!plot.points[p].move) continue;
       var before = plot.points[p - 1], after = plot.points[p];
@@ -4831,10 +4928,7 @@ underlying system, so should run in the browser, Node, or Plask.
     var totalsStart = rowStart + tiers.length * rowStep;
     surface.rect(margin, totalsStart, runtime.GIF_WIDTH - margin * 2, 2, 1);
     totalsStart += groupGap;
-    var roomTotals = data.total.map(function(value, i) {
-      return value + data.anonymous[i];
-    });
-    drawRow("TOTAL", roomTotals, totalsStart, 1);
+    drawRow("TOTAL", roomTotalSeries(data), totalsStart, 1);
     drawRow("WITH TOKENS", data.withTokens, totalsStart + rowStep, 10);
     drawRow("REGISTERED", data.total, totalsStart + rowStep * 2, 1);
     drawRow("ANONYMOUS", data.anonymous, totalsStart + rowStep * 3, 11);
@@ -4879,7 +4973,7 @@ underlying system, so should run in the browser, Node, or Plask.
       palette.push(16738740, 8947848);
       palette.push(15244101);
       while ((palette.length & palette.length - 1) !== 0) palette.push(palette[0]);
-      var surface = createGifSurface(palette);
+      var surface = createGifSurface();
       var frameCount = Math.min(runtime.GIF_MAX_FRAMES, snapshot.timeline.length);
       var bytes = new Uint8Array(256 * 1024);
       var writer = new import_omggif.GifWriter(bytes, runtime.GIF_WIDTH, runtime.GIF_HEIGHT, { palette, loop: 0 });
@@ -4939,14 +5033,14 @@ underlying system, so should run in the browser, Node, or Plask.
   }
 
   // src/presentation-status.js
-  function updateMiniFreshness() {
+  function updateMiniFreshness(status) {
     var element = document.getElementById("mini-freshness");
-    if (element) renderStatus(element, buildFreshnessModel());
+    if (element) renderStatus(element, buildFreshnessModel(status));
   }
-  function updateAcquisitionStatus() {
-    updateMiniFreshness();
+  function updateAcquisitionStatus(status) {
+    updateMiniFreshness(status);
     var element = document.getElementById("acquisition-status");
-    if (element) renderStatus(element, buildAcquisitionStatusModel());
+    if (element) renderStatus(element, buildAcquisitionStatusModel(status));
   }
 
   // src/replay.js
@@ -4963,11 +5057,22 @@ underlying system, so should run in the browser, Node, or Plask.
     if (!isPlaybackCurrent(state)) return false;
     try {
       var index = getPlaybackSampleIndex(state.snapshot, state.positionMs, state.stepIndex);
-      if (state.paintedPosition !== state.samplePosition || state.paintLayout !== runtime.chartLayoutRevision) {
-        renderPlaybackFrame(getPlaybackFrame(state.snapshot, state.positionMs, state.stepIndex), state.samplePosition - index);
+      if (state.paintedPosition === void 0) {
+        updatePlaybackSourceControls();
+        refreshPanelOptions();
+      }
+      const layoutChanged = state.paintLayout !== runtime.chartLayoutRevision;
+      const sampleChanged = Math.floor(state.paintedPosition) !== index;
+      if (state.paintedPosition !== state.samplePosition || layoutChanged) {
+        const progress = state.samplePosition - index;
+        if (layoutChanged || sampleChanged) {
+          renderPlaybackFrame(getPlaybackFrame(state.snapshot, state.positionMs, state.stepIndex), progress);
+        } else {
+          drawHistorySparklines(state.snapshot.history, index, progress);
+        }
         markPlaybackPainted(state, runtime.chartLayoutRevision);
       }
-      updatePlaybackControls();
+      updatePlaybackControls(index, sampleChanged);
       return true;
     } catch (error) {
       pauseOwnedPlayback(state);
@@ -5146,9 +5251,7 @@ underlying system, so should run in the browser, Node, or Plask.
       if (toggle) toggle.disabled = false;
     }
   }
-  function updatePlaybackControls() {
-    if (!runtime.playback) return;
-    refreshPanelOptions();
+  function updatePlaybackSourceControls() {
     var label = document.getElementById("playback-label");
     if (label) {
       label.textContent = runtime.playback.imported ? "FILE REPLAY" : "PLAYBACK";
@@ -5170,29 +5273,34 @@ underlying system, so should run in the browser, Node, or Plask.
       back.textContent = runtime.playback.imported ? "Close Replay" : "Return to Live";
       back.title = runtime.playback.imported ? "Close this file and return to the current room session" : "Return to the current room session";
     }
-    var index = getPlaybackSampleIndex(runtime.playback.snapshot, runtime.playback.positionMs, runtime.playback.stepIndex);
-    var previous = document.getElementById("playback-previous");
-    var next = document.getElementById("playback-next");
-    if (previous) previous.disabled = index <= 0;
-    if (next) next.disabled = index < 0 || index === runtime.playback.snapshot.timeline.length - 1;
+    var slider = document.getElementById("playback-scrubber");
+    if (slider) {
+      slider.max = String(Math.max(0, runtime.playback.snapshot.timeline.length - 1));
+      slider.disabled = runtime.playback.snapshot.replayDurationMs === 0;
+    }
+  }
+  function updatePlaybackControls(index, sampleChanged = true) {
+    if (!runtime.playback) return;
+    if (index === void 0) index = getPlaybackSampleIndex(runtime.playback.snapshot, runtime.playback.positionMs, runtime.playback.stepIndex);
     var button = document.getElementById("playback-play");
-    if (button) {
+    if (button && (sampleChanged || button.textContent !== (runtime.playback.playing ? "Pause" : "Play"))) {
       button.textContent = runtime.playback.playing ? "Pause" : "Play";
       button.disabled = runtime.playback.snapshot.replayDurationMs === 0;
       button.title = runtime.playback.playing ? "Pause playback only" : "Play recorded samples at an even pace";
     }
     var slider = document.getElementById("playback-scrubber");
-    if (slider) {
-      slider.max = String(Math.max(0, runtime.playback.snapshot.timeline.length - 1));
-      slider.value = String(runtime.playback.samplePosition);
-      slider.disabled = runtime.playback.snapshot.replayDurationMs === 0;
-      slider.setAttribute("aria-valuetext", "Sample " + (index + 1) + " of " + runtime.playback.snapshot.timeline.length);
-    }
+    if (slider) slider.value = String(runtime.playback.samplePosition);
     var speed = document.getElementById("playback-speed");
-    if (speed) speed.value = String(runtime.playback.speed);
+    if (speed && speed.value !== String(runtime.playback.speed)) speed.value = String(runtime.playback.speed);
     var position = document.getElementById("playback-position");
+    if (position) position.textContent = formatElapsedTime(runtime.playback.positionMs) + " / " + formatElapsedTime(runtime.playback.snapshot.durationMs);
+    if (!sampleChanged) return;
+    var previous = document.getElementById("playback-previous");
+    var next = document.getElementById("playback-next");
+    if (previous) previous.disabled = index <= 0;
+    if (next) next.disabled = index < 0 || index === runtime.playback.snapshot.timeline.length - 1;
+    if (slider) slider.setAttribute("aria-valuetext", "Sample " + (index + 1) + " of " + runtime.playback.snapshot.timeline.length);
     if (position) {
-      position.textContent = formatElapsedTime(runtime.playback.positionMs) + " / " + formatElapsedTime(runtime.playback.snapshot.durationMs);
       position.title = "Sample " + (index + 1) + " of " + runtime.playback.snapshot.timeline.length + ". Samples play at an even pace; the time display and chart gaps retain recorded timing. The moving line connects recorded samples; counts and highs change only at a recorded sample. Live acquisition continues independently.";
       if (runtime.playback.archive) position.title += "\n" + runtime.playback.archive.room + " · " + new Date(runtime.playback.archive.session.timestamp).toLocaleString() + " · Active time: " + formatElapsedTime(runtime.playback.archive.session.pausedElapsedTime) + (runtime.playback.archive.session.isStopped ? " · Stopped session" : runtime.playback.archive.session.isPaused ? " · Paused session" : " · Running session snapshot");
     }
@@ -5262,8 +5370,12 @@ underlying system, so should run in the browser, Node, or Plask.
     }
   }
   function clearAllTimeHighs() {
+    const generation = runtime.initGuard;
+    const current = () => generation === runtime.initGuard && (isPlaybackCurrent(runtime.playback) || isRoomSessionCurrent());
+    if (!current()) return;
     var room2 = displayedHighRoom();
     if (!room2 || !confirm("Clear all-time highs for " + room2 + "?\n\nSession history and saved files will remain. New accepted samples will start new all-time records.")) return;
+    if (!current() || displayedHighRoom() !== room2) return;
     try {
       var prefix = runtime.ALL_TIME_PREFIX + room2 + ":";
       var keys = GM_listValues().filter(function(key) {
@@ -5661,6 +5773,82 @@ underlying system, so should run in the browser, Node, or Plask.
     }
   }
 
+  // src/analysis-selection.js
+  function lineageIndex(entries) {
+    var _a;
+    const index = /* @__PURE__ */ new Map();
+    for (const { id, lineage, addedAt, archive } of entries) {
+      if (!lineage) continue;
+      index.set(lineage, index.has(lineage) ? null : {
+        id,
+        addedAt,
+        room: archive.room.toLowerCase(),
+        start: (_a = archive.session.sessionStartedAt) != null ? _a : archive.session.history.timestamps[0]
+      });
+    }
+    return index;
+  }
+  function createAnalysisSelection() {
+    const picker = () => ({ id: "current", filters: { room: "", query: "", from: "", to: "" } });
+    const summary = picker();
+    const compare = __spreadProps(__spreadValues({}, picker()), {
+      second: "",
+      extra: [],
+      select(ids) {
+        this.id = ids[0];
+        this.second = ids[1] || "";
+        this.extra = ids.slice(2);
+      },
+      ids() {
+        return [this.id, this.second, ...this.extra];
+      }
+    });
+    const selected = /* @__PURE__ */ new Set(), updated = /* @__PURE__ */ new Set();
+    let previous = /* @__PURE__ */ new Map();
+    function reconcile(entries, verify) {
+      const current = lineageIndex(entries), replacements = /* @__PURE__ */ new Map();
+      for (const { lineage, archive } of entries) {
+        const before = previous.get(lineage), after = current.get(lineage);
+        if (!before || !after || before.id === after.id || before.room !== after.room || before.start !== after.start || before.addedAt !== after.addedAt) continue;
+        if (!verify || verify(before.id, archive)) replacements.set(before.id, after.id);
+      }
+      previous = current;
+      if (replacements.size) {
+        const remap = (id) => replacements.get(id) || id;
+        summary.id = remap(summary.id);
+        compare.select(compare.ids().map(remap));
+        const ids = [...selected];
+        selected.clear();
+        for (const id of ids) {
+          const next = remap(id);
+          selected.add(next);
+          if (next !== id) updated.add(next);
+        }
+      }
+      return replacements;
+    }
+    function updatedCount() {
+      for (const id of updated) if (!selected.has(id)) updated.delete(id);
+      return updated.size;
+    }
+    return { summary, compare, selected, updatedCount, reconcile };
+  }
+  function restoreAnalysisChartState(saved, ids, archives, axisMode, axisMs) {
+    if (!saved) return null;
+    const positions = new Map(ids.map((id, index) => [id, index]));
+    const hidden = [];
+    for (const index of saved.state.hidden) {
+      const id = saved.ids[index], next = positions.get(id);
+      if (next === void 0) continue;
+      if ((id === "current" || id === "live") && archives[next] !== saved.archives[index]) continue;
+      hidden.push(next);
+    }
+    if (saved.state.axisMode === axisMode && ids.length === saved.ids.length && saved.ids.every((id, index) => archives[positions.get(id)] === saved.archives[index])) {
+      return __spreadProps(__spreadValues({}, saved.state), { hidden });
+    }
+    return hidden.length ? { start: 0, end: axisMs, cursor: 0, pinned: false, axisMode, axisMs, hidden } : null;
+  }
+
   // src/analysis-follow.js
   function createAnalysisFollower() {
     let enabled = true, identity2 = null, signature = "", expired = false;
@@ -5712,19 +5900,15 @@ underlying system, so should run in the browser, Node, or Plask.
       project(entries) {
         return entries.map((entry) => snapshots.has(entry.id) ? __spreadProps(__spreadValues({}, entry), { archive: snapshots.get(entry.id).archive }) : entry);
       },
-      // Only storage-proven lineage may carry a selection through an Auto
-      // replacement. Deleted/reimported and conflicting recordings don't match.
-      reconcile(entries) {
-        const aliases = /* @__PURE__ */ new Map();
-        for (const [id, snapshot] of snapshots) {
-          if (!snapshot.lineage) continue;
-          const next = entries.find((entry) => entry.lineage === snapshot.lineage);
-          if (!next || next.id === id) continue;
+      // The selection owner has verified each replacement across Library
+      // reads. Move the frozen snapshot without adopting newer samples.
+      reconcile(replacements) {
+        for (const [id, next] of replacements) {
+          const snapshot = snapshots.get(id);
+          if (!snapshot) continue;
           snapshots.delete(id);
-          snapshots.set(next.id, __spreadProps(__spreadValues({}, next), { archive: snapshot.archive }));
-          aliases.set(id, next.id);
+          snapshots.set(next, __spreadProps(__spreadValues({}, snapshot), { id: next }));
         }
-        return aliases;
       }
     };
   }
@@ -6361,6 +6545,8 @@ underlying system, so should run in the browser, Node, or Plask.
   var BACKGROUND_RECORDING_PREFIX = "tierscope:background-recording:v1:";
   var BACKGROUND_RECORDING_NOTICE = "tierscope:background-recording-notice:v1";
   var BACKGROUND_RECORDING_TTL_MS = 3 * 60 * 60 * 1e3;
+  var KEPT_PREFIX = "tierscope:background-kept:v1:";
+  var CACHE_MAX_CHARS = 8 * 1024 * 1024;
   function recordingRoom(value) {
     if (typeof value !== "string") throw new Error("Invalid background recording room.");
     const room2 = value.toLowerCase();
@@ -6370,7 +6556,8 @@ underlying system, so should run in the browser, Node, or Plask.
     return room2;
   }
   function createBackgroundRecordingStore(effects) {
-    const libraryCheckpoints = /* @__PURE__ */ new Map();
+    const unconfirmedKeeps = /* @__PURE__ */ new Map();
+    let discovered = /* @__PURE__ */ new Map();
     const keyFor2 = (room2) => BACKGROUND_RECORDING_PREFIX + recordingRoom(room2);
     function clean(room2, input, savedAt) {
       var _a, _b, _c, _d;
@@ -6414,6 +6601,8 @@ underlying system, so should run in the browser, Node, or Plask.
       });
     }
     function decode(room2, raw) {
+      const cached = discovered.get(room2);
+      if (cached && cached.raw === raw && cached.at <= effects.now()) return cached.record;
       const record = JSON.parse(raw);
       if (!record || record.schemaVersion !== 1 || record.room !== room2) throw new Error("Unsupported background recording.");
       return clean(room2, record, record.savedAt);
@@ -6425,41 +6614,88 @@ underlying system, so should run in the browser, Node, or Plask.
       const record = decode(room2, raw);
       return effects.now() - record.savedAt > BACKGROUND_RECORDING_TTL_MS ? null : record;
     }
-    function readAll() {
-      const records = [];
+    function readKeepMarker(room2) {
+      const raw = effects.get(KEPT_PREFIX + room2, void 0);
+      if (raw === void 0) return raw;
+      let marker;
+      try {
+        marker = JSON.parse(raw);
+      } catch (_) {
+      }
+      const identity2 = typeof (marker == null ? void 0 : marker[0]) === "string" && /^([a-z0-9-]{1,160}):([a-z0-9_-]{1,100}):background@(\d+)$/i.exec(marker[0]);
+      if (!Array.isArray(marker) || marker.length !== 2 || (identity2 == null ? void 0 : identity2[2]) !== room2 || !isStorageTimestamp(marker[1]) || JSON.stringify(marker) !== raw) throw new Error("Invalid background keep marker.");
+      return raw;
+    }
+    function expire(room2, key, raw) {
+      if (effects.get(key, void 0) !== raw) return false;
+      effects.remove(key);
+      if (effects.get(key, void 0) !== void 0) return false;
+      unconfirmedKeeps.delete(room2);
+      const marker = readKeepMarker(room2);
+      if (marker !== void 0 && effects.get(key, void 0) === void 0 && effects.get(KEPT_PREFIX + room2, void 0) === marker) effects.remove(KEPT_PREFIX + room2);
+      return true;
+    }
+    function discover(cleanup) {
+      const result = { records: [], cleared: 0, changed: 0, damaged: 0 };
+      const next = /* @__PURE__ */ new Map();
+      let chars = 0;
       for (const key of effects.list().filter((value) => value.startsWith(BACKGROUND_RECORDING_PREFIX))) {
         try {
           const room2 = key.slice(BACKGROUND_RECORDING_PREFIX.length);
-          if (keyFor2(room2) !== key) continue;
-          const record = read(room2);
-          if (record) records.push(record);
+          if (keyFor2(room2) !== key) throw new Error("Invalid background recording key.");
+          const raw = effects.get(key, void 0);
+          if (raw === void 0) continue;
+          const at = effects.now(), record = decode(room2, raw);
+          if (at - record.savedAt > BACKGROUND_RECORDING_TTL_MS) {
+            if (cleanup) {
+              if (expire(room2, key, raw)) result.cleared++;
+              else result.changed++;
+            }
+            continue;
+          }
+          result.records.push(record);
+          if (typeof raw === "string" && chars + raw.length <= CACHE_MAX_CHARS) {
+            next.set(room2, { at, raw, record });
+            chars += raw.length;
+          }
         } catch (_) {
+          result.damaged++;
         }
       }
-      return records;
+      discovered = next;
+      return result;
     }
-    function keepFavorite(record) {
+    function keepFavorite(record, { fromDiscovery = false, recoverySaved = true } = {}) {
       const room2 = record.room, state = { saved: false, waiting: false, error: "" };
       try {
         const preference = effects.favorite(room2);
-        if (!preference.favorite || !preference.autoKeep) {
-          libraryCheckpoints.delete(room2);
-          return state;
-        }
+        if (!preference.favorite || !preference.autoKeep) return state;
         const minimumMinutes = effects.minimumMinutes(), coveredMs = recordedCoverageMs(record.archive.session.history);
         Object.assign(state, { minimumMinutes, coveredMs, waiting: coveredMs < minimumMinutes * 6e4 });
         if (state.waiting) return state;
-        const signature = [
-          record.source.id,
-          record.source.revision,
-          record.state.active,
-          record.state.status,
-          record.state.stoppedReason
-        ].join(":");
-        if (libraryCheckpoints.get(room2) === signature) return __spreadProps(__spreadValues({}, state), { saved: true });
-        const result = effects.keep(record.archive);
-        libraryCheckpoints.set(room2, signature);
-        return __spreadValues(__spreadProps(__spreadValues({}, state), { saved: true }), result);
+        const key = KEPT_PREFIX + room2, signature = JSON.stringify([record.source.id, record.source.sampleAt]);
+        const before = readKeepMarker(room2);
+        if (before === signature) {
+          unconfirmedKeeps.delete(room2);
+          return __spreadProps(__spreadValues({}, state), { saved: true });
+        }
+        if (fromDiscovery) return retryFavorite(room2);
+        if (unconfirmedKeeps.get(room2) !== signature) {
+          if (effects.get(key, void 0) !== before) throw new Error("The background keep changed in another tab.");
+          Object.assign(state, effects.keep(record.archive));
+          unconfirmedKeeps.set(room2, signature);
+        }
+        state.saved = true;
+        if (recoverySaved) {
+          const current = effects.get(key, void 0);
+          if (current !== signature) {
+            if (current !== before) throw new Error("The background keep changed in another tab.");
+            effects.set(key, signature);
+            if (effects.get(key, void 0) !== signature) throw new Error("The background keep could not be verified.");
+          }
+          unconfirmedKeeps.delete(room2);
+        }
+        return state;
       } catch (error) {
         return __spreadProps(__spreadValues({}, state), { error: error.message || String(error) });
       }
@@ -6498,7 +6734,7 @@ underlying system, so should run in the browser, Node, or Plask.
           error += " Recovery rollback could not be verified.";
         }
       }
-      const library = keepFavorite(record);
+      const library = keepFavorite(record, { recoverySaved: saved });
       if (library.error) error = (error ? error + " " : "") + library.error;
       if (saved && effects.notice) {
         try {
@@ -6508,37 +6744,18 @@ underlying system, so should run in the browser, Node, or Plask.
       }
       return { saved, error, library };
     }
-    function retryFavorite(room2) {
+    function retryFavorite(room2, snapshot) {
       try {
-        const record = read(room2);
-        if (!record) return { saved: false, waiting: false, error: "No recent background recovery recording is available." };
-        return keepFavorite(record);
+        const record = snapshot || read(room2);
+        if (!record || record.room !== recordingRoom(room2) || effects.now() - record.savedAt > BACKGROUND_RECORDING_TTL_MS) {
+          return { saved: false, waiting: false, error: "No recent background recovery recording is available." };
+        }
+        return keepFavorite(record, { fromDiscovery: !!snapshot });
       } catch (error) {
         return { saved: false, waiting: false, error: error.message || String(error) };
       }
     }
-    function cleanupExpired() {
-      const result = { cleared: 0, changed: 0, damaged: 0 };
-      for (const key of effects.list().filter((value) => value.startsWith(BACKGROUND_RECORDING_PREFIX))) {
-        try {
-          const room2 = key.slice(BACKGROUND_RECORDING_PREFIX.length);
-          if (keyFor2(room2) !== key) throw new Error("Invalid background recording key.");
-          const before = effects.get(key, void 0), record = decode(room2, before);
-          if (effects.now() - record.savedAt <= BACKGROUND_RECORDING_TTL_MS) continue;
-          if (effects.get(key, void 0) !== before) {
-            result.changed++;
-            continue;
-          }
-          effects.remove(key);
-          if (effects.get(key, void 0) === void 0) result.cleared++;
-          else result.changed++;
-        } catch (_) {
-          result.damaged++;
-        }
-      }
-      return result;
-    }
-    return { read, readAll, save, retryFavorite, cleanupExpired };
+    return { read, readAll: () => discover(false).records, save, retryFavorite, cleanupExpired: () => discover(true) };
   }
   var libraryReader = createLibraryReader();
   var store = createBackgroundRecordingStore({
@@ -6562,8 +6779,8 @@ underlying system, so should run in the browser, Node, or Plask.
   function saveBackgroundRecording(room2, value) {
     return store.save(room2, value);
   }
-  function retryFavoriteBackgroundRecording(room2) {
-    return store.retryFavorite(room2);
+  function retryFavoriteBackgroundRecording(room2, snapshot) {
+    return store.retryFavorite(room2, snapshot);
   }
   function cleanupExpiredBackgroundRecordings() {
     return store.cleanupExpired();
@@ -6629,11 +6846,13 @@ underlying system, so should run in the browser, Node, or Plask.
         }
         throw error;
       }
-      try {
-        effects.notice({ version: 1, at: record.changedAt, revision: record.revision });
-      } catch (_) {
+      function notify() {
+        try {
+          effects.notice({ version: 1, at: record.changedAt, revision: record.revision });
+        } catch (_) {
+        }
       }
-      return { changed: true, choice: decode(raw, room2) };
+      return { changed: true, choice: decode(raw, room2), notify };
     }
     return { read, list, set };
   }
@@ -6781,12 +7000,12 @@ underlying system, so should run in the browser, Node, or Plask.
     exchange.invalidate();
     GM_setValue(LIVE_MODEL_NOTICE, { version: 1, at: Date.now(), token: makeStorageId() });
   }
-  function retirePublisher() {
+  function retirePublisher(preserveBinding = false) {
     if (heartbeat !== null) clearInterval(heartbeat);
     heartbeat = null;
     const wasAnnounced = announced;
     announced = false;
-    savedBinding = null;
+    if (!preserveBinding) savedBinding = null;
     if (!publisherId || !wasAnnounced) return;
     try {
       GM_deleteValue(LIVE_MODEL_PREFIX + publisherId);
@@ -6794,8 +7013,16 @@ underlying system, so should run in the browser, Node, or Plask.
     } catch (_) {
     }
   }
+  function bindRestoredLiveModel(room2, recordKey, timestamp3) {
+    var _a;
+    savedBinding = null;
+    const prefix = runtime.TAB_RECORD_PREFIX + room2.toLowerCase() + ":";
+    if (!(recordKey == null ? void 0 : recordKey.startsWith(prefix)) || !/^[a-z0-9-]{1,160}$/i.test(recordKey.slice(prefix.length))) return;
+    const history = runtime.history;
+    savedBinding = { recordKey, timestamp: timestamp3, history, readOnly: true, sessionId: runtime.activeRoomEpoch + "@" + ((_a = runtime.sessionStartedAt) != null ? _a : "pending"), sampleCount: history.timestamps.length, sampleAt: history.timestamps.at(-1) };
+  }
   function publishLiveModelSource(savedTimestamp = null) {
-    var _a, _b;
+    var _a, _b, _c;
     if (!started || !publisherId) return;
     const room2 = (_a = roomFromUrl(location.href)) == null ? void 0 : _a.toLowerCase();
     if (!room2 || runtime.lastUrl !== location.href || runtime.activeSessionStorageKey !== getStorageKey(room2)) {
@@ -6815,11 +7042,11 @@ underlying system, so should run in the browser, Node, or Plask.
       const sessionId = roomEpoch + "@" + (sessionStartedAt === null ? "pending" : sessionStartedAt);
       const candidateKey = record ? runtime.TAB_RECORD_PREFIX + room2 + ":" + record.id : null;
       if (record && Number.isSafeInteger(savedTimestamp) && savedTimestamp >= 0) {
-        savedBinding = { recordKey: candidateKey, sessionId, timestamp: savedTimestamp, writtenAt: record.savedAt, sampleCount, sampleAt };
+        savedBinding = { recordKey: candidateKey, sessionId, timestamp: savedTimestamp, writtenAt: record.savedAt, history, sampleCount, sampleAt };
       }
-      const saved = !getSessionSaveState(room2).error && record && sampleCount > 0 && savedBinding && savedBinding.recordKey === candidateKey && savedBinding.sessionId === sessionId && savedBinding.writtenAt === record.savedAt && savedBinding.sampleCount === sampleCount && savedBinding.sampleAt === sampleAt;
-      const recordKey = saved ? candidateKey : null;
-      const revision = saved ? [record.id, savedBinding.timestamp, record.savedAt, sampleCount, sampleAt].join(":") : "";
+      const saved = !getSessionSaveState(room2).error && sampleCount > 0 && savedBinding && savedBinding.history === history && savedBinding.sessionId === sessionId && (savedBinding.readOnly || record && savedBinding.recordKey === candidateKey && savedBinding.writtenAt === record.savedAt) && savedBinding.sampleCount === sampleCount && savedBinding.sampleAt === sampleAt;
+      const recordKey = saved ? savedBinding.recordKey : null;
+      const revision = saved ? [recordKey.split(":").at(-1), savedBinding.timestamp, (_c = savedBinding.writtenAt) != null ? _c : "restored", sampleCount, sampleAt].join(":") : "";
       let status = runtime.isStopped ? "stopped" : runtime.isPaused || !runtime.isAutoRefreshOn ? "paused" : isBrowserOffline() ? "offline" : runtime.requestPolicyCache.blocked || runtime.requestPolicyCache.until > at ? "retry" : sampleCount === 0 ? "waiting" : saved ? "tracking" : "unavailable";
       if (epoch !== roomEpoch) status = "reset";
       const source = {
@@ -6855,11 +7082,11 @@ underlying system, so should run in the browser, Node, or Plask.
     }
     publishLiveModelSource();
   }
-  function stopLiveModelSources() {
+  function stopLiveModelSources(event) {
     started = false;
     if (heartbeat !== null) clearInterval(heartbeat);
     heartbeat = null;
-    retirePublisher();
+    retirePublisher((event == null ? void 0 : event.persisted) === true);
     exchange.clear();
   }
   function readLiveModelSources(force = false) {
@@ -6937,12 +7164,33 @@ underlying system, so should run in the browser, Node, or Plask.
   // src/background-tracking-lifecycle.js
   var LEASE_PREFIX = "tierscope:background-owner:v1:", LEASE_MS = 9e4, PULSE_MS = 2e4;
   function createBackgroundTrackingLeases(effects) {
-    function read(room2) {
-      const raw = effects.get(LEASE_PREFIX + room2);
-      if (raw === null) return null;
+    function decode(room2, raw) {
+      if (raw === null || raw === void 0) return null;
       const value = JSON.parse(raw);
       if (!value || value.version !== 1 || value.room !== room2 || ![value.owner, value.token, value.revision].every((id) => typeof id === "string" && /^[a-z0-9-]{1,160}$/i.test(id)) || !Number.isSafeInteger(value.until) || value.until < 0 || value.until > 864e13) throw new Error("Invalid tracking lease.");
       return value;
+    }
+    function read(room2) {
+      return decode(room2, effects.get(LEASE_PREFIX + room2));
+    }
+    function cleanup() {
+      for (const store2 of [effects, effects.legacy]) {
+        if (!(store2 == null ? void 0 : store2.list)) continue;
+        let keys;
+        try {
+          keys = store2.list();
+        } catch (_) {
+          continue;
+        }
+        for (const key of keys) {
+          if (!key.startsWith(LEASE_PREFIX)) continue;
+          try {
+            const raw = store2.get(key), value = decode(key.slice(LEASE_PREFIX.length), raw);
+            if (value && value.until <= effects.now() && store2.get(key) === raw) store2.remove(key);
+          } catch (_) {
+          }
+        }
+      }
     }
     function owns(room2, token) {
       try {
@@ -6952,34 +7200,43 @@ underlying system, so should run in the browser, Node, or Plask.
         return false;
       }
     }
-    async function claim(room2, revision, previousToken) {
+    async function claim(room2, revision, previousToken, current = () => true) {
       const operation = () => {
+        var _a;
         try {
-          const before = read(room2), at = effects.now();
+          if (!current()) return null;
+          const key = LEASE_PREFIX + room2, raw = effects.get(key);
+          const before = decode(room2, raw), at = effects.now();
           if (before && before.until > at && !(before.owner === effects.owner && before.token === previousToken && before.revision === revision)) return null;
+          if (effects.legacy && !previousToken) {
+            try {
+              if (((_a = decode(room2, effects.legacy.get(LEASE_PREFIX + room2))) == null ? void 0 : _a.until) > at) return null;
+            } catch (_) {
+            }
+          }
           const token = before && before.owner === effects.owner && before.token === previousToken && before.revision === revision ? previousToken : effects.id();
-          const value = { version: 1, room: room2, owner: effects.owner, revision, token, until: at + LEASE_MS };
-          effects.set(LEASE_PREFIX + room2, JSON.stringify(value));
-          const written = read(room2);
-          return (written == null ? void 0 : written.token) === token && written.owner === effects.owner && written.revision === revision ? token : null;
+          const next = JSON.stringify({ version: 1, room: room2, owner: effects.owner, revision, token, until: at + LEASE_MS });
+          if (effects.get(key) !== raw) return null;
+          effects.set(key, next);
+          return effects.get(key) === next ? token : null;
         } catch (_) {
           return null;
         }
       };
       try {
-        return await effects.lock(LEASE_PREFIX + room2, operation);
+        return await effects.lock(LEASE_PREFIX + revision, operation);
       } catch (_) {
         return null;
       }
     }
     function release(room2, token) {
       try {
-        const value = read(room2);
-        if ((value == null ? void 0 : value.owner) === effects.owner && value.token === token) effects.remove(LEASE_PREFIX + room2);
+        const key = LEASE_PREFIX + room2, raw = effects.get(key), value = decode(room2, raw);
+        if ((value == null ? void 0 : value.owner) === effects.owner && value.token === token && effects.get(key) === raw) effects.remove(key);
       } catch (_) {
       }
     }
-    return { claim, owns, release };
+    return { claim, owns, release, cleanup };
   }
   function createBackgroundTrackingLifecycle(effects) {
     const owned = /* @__PURE__ */ new Map(), records = /* @__PURE__ */ new Map(), failures = /* @__PURE__ */ new Map(), libraryFailures = /* @__PURE__ */ new Map(), listeners = /* @__PURE__ */ new Set();
@@ -7007,8 +7264,15 @@ underlying system, so should run in the browser, Node, or Plask.
         return null;
       }
     }
+    function reportKeep(room2, result) {
+      if (!(result == null ? void 0 : result.error)) {
+        libraryFailures.delete(room2);
+        return;
+      }
+      const message = result.saved ? "Favorite saved. Unable to confirm Auto status. " : "Favorite Library keep pending: ";
+      libraryFailures.set(room2, message + result.error);
+    }
     function checkpoint2(room2) {
-      var _a;
       const claim = owned.get(room2);
       if (!claim || !effects.leases.owns(room2, claim.token)) return;
       const source = effects.manager.sources().sources.find((value) => value.room === room2);
@@ -7033,15 +7297,14 @@ underlying system, so should run in the browser, Node, or Plask.
         if (!result.saved) throw new Error(result.error || "Recovery checkpoint could not be saved.");
         claim.savedSignature = signature;
         records.set(room2, { room: room2, archive: archive2, source, state, savedAt: effects.now() });
-        const libraryError = (_a = result.library) == null ? void 0 : _a.error;
-        if (libraryError) libraryFailures.set(room2, "Favorite Library keep pending: " + libraryError);
-        else libraryFailures.delete(room2);
+        reportKeep(room2, result.library);
         failures.delete(room2);
       } catch (error) {
         failures.set(room2, "Recovery save pending: " + error.message);
       }
     }
     function changed() {
+      var _a;
       if (!running) return;
       for (const state of managerStates()) {
         if (!owned.has(state.room)) continue;
@@ -7051,6 +7314,7 @@ underlying system, so should run in the browser, Node, or Plask.
           try {
             const result = effects.preferences.set(state.room, false, claim.revision);
             if (result.choice) choices.set(state.room, result.choice);
+            (_a = result.notify) == null ? void 0 : _a.call(result);
           } catch (error) {
             failures.set(state.room, "Could not save automatic tracking stop: " + error.message);
           }
@@ -7069,24 +7333,26 @@ underlying system, so should run in the browser, Node, or Plask.
       effects.leases.release(room2, claim.token);
     }
     function readStored() {
+      var _a, _b, _c;
       const at = effects.now();
+      let stored;
       if (effects.recordings.cleanup && (cleanupAt === null || at < cleanupAt || at - cleanupAt >= 3e5)) {
         cleanupAt = at;
+        (_b = (_a = effects.leases).cleanup) == null ? void 0 : _b.call(_a);
         try {
-          effects.recordings.cleanup();
+          stored = (_c = effects.recordings.cleanup()) == null ? void 0 : _c.records;
         } catch (_) {
         }
       }
       const result = effects.preferences.list();
       choices = result.choices;
       notice = result.error || "";
-      const stored = effects.recordings.list();
+      stored != null ? stored : stored = effects.recordings.list();
       records.clear();
       for (const record of stored) records.set(record.room, record);
     }
-    async function reconcile() {
-      if (!running) return;
-      if (pulse) return pulse;
+    async function reconcile(afterClaim) {
+      if (!running || pulse) return Promise.resolve(pulse).finally(afterClaim);
       const token = generation;
       const operation = Promise.resolve().then(async () => {
         if (!running || generation !== token) return;
@@ -7101,10 +7367,10 @@ underlying system, so should run in the browser, Node, or Plask.
             let lease2 = null;
             try {
               const previous = owned.get(room2);
-              lease2 = await effects.leases.claim(room2, choice.revision, previous == null ? void 0 : previous.token);
+              lease2 = await effects.leases.claim(room2, choice.revision, previous == null ? void 0 : previous.token, () => running && generation === token);
               if (!running || generation !== token) {
                 if (lease2) effects.leases.release(room2, lease2);
-                break;
+                return;
               }
               const latest = effects.preferences.read(room2);
               if (!(latest == null ? void 0 : latest.active) || latest.revision !== choice.revision) {
@@ -7134,13 +7400,11 @@ underlying system, so should run in the browser, Node, or Plask.
             }
           }
           for (const room2 of owned.keys()) checkpoint2(room2);
-          if (effects.recordings.retryFavorite) for (const room2 of records.keys()) {
+          if (effects.recordings.retryFavorite) for (const [room2, record] of records) {
             try {
-              const result = effects.recordings.retryFavorite(room2);
-              if (result.error) libraryFailures.set(room2, "Favorite Library keep pending: " + result.error);
-              else libraryFailures.delete(room2);
+              reportKeep(room2, effects.recordings.retryFavorite(room2, record));
             } catch (error) {
-              libraryFailures.set(room2, "Favorite Library keep pending: " + error.message);
+              reportKeep(room2, { error: error.message });
             }
           }
         } catch (error) {
@@ -7154,6 +7418,7 @@ underlying system, so should run in the browser, Node, or Plask.
       try {
         await operation;
       } finally {
+        afterClaim == null ? void 0 : afterClaim();
         if (pulse === operation) pulse = null;
       }
     }
@@ -7177,21 +7442,22 @@ underlying system, so should run in the browser, Node, or Plask.
       if (pulse) await pulse;
       const result = effects.preferences.set(room2, true);
       if (result.choice) choices.set(result.choice.room, result.choice);
-      await reconcile();
+      await reconcile(result.notify);
       return states().find((value) => {
         var _a;
         return value.room === ((_a = result.choice) == null ? void 0 : _a.room);
       }) || null;
     }
     function stop(room2, options = {}) {
-      var _a;
+      var _a, _b;
       if (!room2) {
         for (const state of states()) if (state.active) stop(state.room, options);
         return states();
       }
       const result = effects.preferences.set(room2, false);
       if (result.choice) choices.set(result.choice.room, result.choice);
-      const normalized = ((_a = result.choice) == null ? void 0 : _a.room) || room2;
+      (_a = result.notify) == null ? void 0 : _a.call(result);
+      const normalized = ((_b = result.choice) == null ? void 0 : _b.room) || room2;
       drop(normalized, true);
       emit();
       return states().find((value) => value.room === normalized) || null;
@@ -7247,6 +7513,7 @@ underlying system, so should run in the browser, Node, or Plask.
       for (const room2 of [...owned.keys()]) drop(room2, true);
       running = false;
       generation++;
+      pulse = null;
       if (timer !== null) effects.clearInterval(timer);
       timer = null;
       if (unsubscribeManager) unsubscribeManager();
@@ -7276,9 +7543,12 @@ underlying system, so should run in the browser, Node, or Plask.
     owner,
     now: () => Date.now(),
     id: makeStorageId,
-    get: (key) => window.localStorage.getItem(key),
-    set: (key, value) => window.localStorage.setItem(key, value),
-    remove: (key) => window.localStorage.removeItem(key),
+    // All matched origins share the same GM storage as recovery recordings.
+    get: (key) => GM_getValue(key, null),
+    set: (key, value) => GM_setValue(key, value),
+    remove: (key) => GM_deleteValue(key),
+    list: () => GM_listValues(),
+    legacy: { get: (key) => window.localStorage.getItem(key), remove: (key) => window.localStorage.removeItem(key), list: () => Object.keys(window.localStorage) },
     lock: (key, action) => {
       var _a, _b;
       return ((_b = (_a = window.navigator) == null ? void 0 : _a.locks) == null ? void 0 : _b.request) ? window.navigator.locks.request(key, action) : Promise.resolve(action());
@@ -8783,35 +9053,47 @@ underlying system, so should run in the browser, Node, or Plask.
   function buildAnalysisPlot(series, start, end, width) {
     const { times, values, breaks } = series;
     const points = [];
-    let bucket = null, move = true, maximum = 1, last = -1;
-    function flush() {
-      if (!bucket) return;
-      const indices = [bucket.first, bucket.low, bucket.high, bucket.last].sort((a, b) => a - b);
-      indices.forEach((index, i) => {
-        if (i && index === indices[i - 1]) return;
-        points.push({ time: Math.max(start, times[index]), value: values[index], index, move });
-        move = false;
-      });
-      bucket = null;
+    let maximum = 1, move = true, last = -1;
+    let column = -1, first = -1, low = -1, high = -1;
+    let lowValue = 0, highValue = 0;
+    function emit(index) {
+      points.push({ time: Math.max(start, times[index]), value: values[index], index, move });
+      move = false;
     }
-    let first = Math.max(0, analysisSampleIndex(times, start));
-    while (first > 0 && times[first - 1] === start) first--;
-    for (let i = first; i < times.length && times[i] <= end; i++) {
-      if (times[i] < start && (i + 1 === times.length || breaks[i + 1])) continue;
-      const column = end > start ? Math.floor((Math.max(start, times[i]) - start) / (end - start) * width) : 0;
-      if (breaks[i]) {
+    function flush() {
+      if (first < 0) return;
+      emit(first);
+      if (first === last) return;
+      const a = Math.min(low, high), b = Math.max(low, high);
+      if (a > first && a < last) emit(a);
+      if (b > a && b < last) emit(b);
+      emit(last);
+    }
+    let from = Math.max(0, analysisSampleIndex(times, start));
+    while (from > 0 && times[from - 1] === start) from--;
+    for (let i = from; i < times.length; i++) {
+      const time = times[i];
+      if (!(time <= end)) break;
+      if (time < start && (i + 1 === times.length || breaks[i + 1])) continue;
+      const value = values[i];
+      const nextColumn = end > start ? Math.floor((Math.max(start, time) - start) / (end - start) * width) : 0;
+      if (first < 0 || breaks[i] || nextColumn !== column) {
         flush();
-        move = true;
-      }
-      if (!bucket || bucket.column !== column) {
-        flush();
-        bucket = { column, first: i, last: i, low: i, high: i };
+        if (breaks[i]) move = true;
+        column = nextColumn;
+        first = low = high = i;
+        lowValue = highValue = value;
       } else {
-        bucket.last = i;
-        if (values[i] < values[bucket.low]) bucket.low = i;
-        if (values[i] > values[bucket.high]) bucket.high = i;
+        if (value < lowValue) {
+          low = i;
+          lowValue = value;
+        }
+        if (value > highValue) {
+          high = i;
+          highValue = value;
+        }
       }
-      maximum = Math.max(maximum, values[i]);
+      maximum = Math.max(maximum, value);
       last = i;
     }
     flush();
@@ -10277,6 +10559,7 @@ underlying system, so should run in the browser, Node, or Plask.
       inputSources: /* @__PURE__ */ new Map(),
       loaded: false,
       attemptedAt: null,
+      lastSuccessfulAt: null,
       revision: 0,
       notice: "",
       page: 0,
@@ -10295,6 +10578,9 @@ underlying system, so should run in the browser, Node, or Plask.
     };
   }
   function captureEntry(entry) {
+    if (Object.isFrozen(entry.archive) && Object.isFrozen(entry.archive.session.history)) {
+      return Object.freeze({ id: entry.id, lineage: entry.lineage, archive: entry.archive });
+    }
     const archive = entry.archive, session = archive.session;
     return freezeRecordingData({
       id: entry.id,
@@ -10531,7 +10817,8 @@ underlying system, so should run in the browser, Node, or Plask.
       freeze.disabled = !state.loaded;
       refreshButton.disabled = state.frozen;
       refreshButton.title = state.frozen ? "Resume comparison to read the latest saved Library sessions." : "Read all saved Library sessions again.";
-      status.textContent = (state.frozen ? "Frozen" : "Following saved Library updates") + " · " + ids.length.toLocaleString() + " sessions · " + selection.roomCount.toLocaleString() + " models · " + selection.sampleCount.toLocaleString() + " accepted samples in window." + (state.notice ? " " + state.notice : "") + (state.liveNotice ? " " + state.liveNotice : "");
+      const following = state.notice ? "Incomplete Library updates" : "Following saved Library updates";
+      status.textContent = (state.frozen ? "Frozen" : following) + " · " + ids.length.toLocaleString() + " sessions · " + selection.roomCount.toLocaleString() + " models · " + selection.sampleCount.toLocaleString() + " accepted samples in window." + (state.notice ? " " + state.notice + (state.lastSuccessfulAt === null ? "" : " Last complete update " + new Date(state.lastSuccessfulAt).toLocaleString() + ".") : "") + (state.liveNotice ? " " + state.liveNotice : "");
       windowLabel.textContent = "Window: " + new Date(selection.cutoffAt).toLocaleString() + " — " + new Date(selection.now).toLocaleString();
       windowLabel.title = "Both endpoints are included. A recording qualifies by actual samples, including sessions that started earlier. Future samples, empty recordings and gaps without a sample in this window are excluded. No additional API requests or automatic saves.";
       empty.hidden = !!ids.length;
@@ -10573,7 +10860,7 @@ underlying system, so should run in the browser, Node, or Plask.
         if (due) {
           state.attemptedAt = at;
           try {
-            const response = readEntries(), incoming = Array.isArray(response) ? response : response == null ? void 0 : response.entries;
+            const response = readEntries(at), incoming = Array.isArray(response) ? response : response == null ? void 0 : response.entries;
             if (!Array.isArray(incoming)) throw new Error("The saved Library is unavailable.");
             const readError = Array.isArray(response) ? "" : response.error;
             if (readError && state.loaded) throw new Error(readError.message || String(readError));
@@ -10595,7 +10882,14 @@ underlying system, so should run in the browser, Node, or Plask.
             }
             state.inputSources = inputSources;
             state.loaded = true;
-            state.notice = readError ? "Some saved Library records are unavailable; showing healthy recordings only. " + (readError.message || String(readError)) : "";
+            if (response.errors) {
+              state.notice = response.errors + (response.errors === 1 ? " saved record unavailable." : " saved records unavailable.") + " Healthy recordings are up to date." + (response.retained ? " Showing the last readable version of " + response.retained + (response.retained === 1 ? " record." : " records.") : "");
+            } else if (readError) {
+              state.notice = "Some saved Library records are unavailable. Now showing healthy recordings only. " + (readError.message || String(readError));
+            } else {
+              state.lastSuccessfulAt = at;
+              state.notice = "";
+            }
           } catch (error) {
             state.notice = "Library update unavailable; previous snapshots are retained. " + (error.message || String(error));
           }
@@ -10736,7 +11030,8 @@ underlying system, so should run in the browser, Node, or Plask.
     }
     function updateSelection() {
       if (selected.size) selectionTools.open = true;
-      selection.textContent = selected.size + " selected" + ([...selected].some((id) => !matching.some((entry) => entry.id === id)) ? " · includes hidden sessions" : "");
+      const changed = actions.updatedCount(), matchingIds = new Set(matching.map((entry) => entry.id));
+      selection.textContent = selected.size + " selected" + (changed ? " · " + changed + " updated" : "") + ([...selected].some((id) => !matchingIds.has(id)) ? " · includes hidden sessions" : "");
       compare.disabled = selected.size < 2;
       compare.title = "Select at least two sessions to compare. There is no separate comparison count limit.";
       download.disabled = !selected.size;
@@ -11686,10 +11981,11 @@ underlying system, so should run in the browser, Node, or Plask.
     const savedAnalysis = readAnalysisPreferences();
     let { metric, threshold, sharedLength } = savedAnalysis.preferences;
     let summaryThresholds = [], summaryThresholdSource = null, summaryAutomatic = true, thresholdDirty = false;
-    let selectedA = "current", selectedB = "", selectedExtra = [], pendingBackup = null;
-    const libraryFilters = { room: "", query: "", from: "", to: "", sort: "newest", favorites: false }, librarySelection = /* @__PURE__ */ new Set();
+    let pendingBackup = null;
+    const choices = createAnalysisSelection();
+    const { summary: summaryPicker, compare: comparePicker, selected: librarySelection } = choices;
+    const libraryFilters = { room: "", query: "", from: "", to: "", sort: "newest", favorites: false };
     const libraryDisclosures = { book: false, search: false };
-    const analysisFilters = { room: "", query: "", from: "", to: "" };
     let filteredSources = null, chartDispose = null;
     const pickerOpen = { summary: false, compare: true };
     let analysisView = null, analysisOutput = null, analysisSources = null, analysisReports = null;
@@ -11718,7 +12014,9 @@ underlying system, so should run in the browser, Node, or Plask.
     }
     function rememberAnalysis(patch) {
       const result = rememberAnalysisPreferences(patch);
-      ({ metric, threshold, sharedLength } = result.preferences);
+      if ("metric" in patch) metric = result.preferences.metric;
+      if ("threshold" in patch) threshold = result.preferences.threshold;
+      if ("sharedLength" in patch) sharedLength = result.preferences.sharedLength;
       analysisPreferenceError = result.error;
     }
     function downloadUnreadableRecords() {
@@ -11790,6 +12088,7 @@ underlying system, so should run in the browser, Node, or Plask.
       input.click();
     }
     function readLibrary() {
+      const previous = library == null ? void 0 : library.entries;
       library = libraryReader2.read();
       options = [];
       optionsLibrary = null;
@@ -11813,11 +12112,18 @@ underlying system, so should run in the browser, Node, or Plask.
         var _a;
         return __spreadProps(__spreadValues({}, entry), { modelFavorite: library.favoriteModels.has(entry.archive.room.toLowerCase()), autoKeep: ((_a = library.automaticModels) == null ? void 0 : _a.has(entry.archive.room.toLowerCase())) || false });
       });
-      for (const follower of Object.values(followers)) {
-        const aliases = follower.reconcile(library.entries), remap = (id) => aliases.get(id) || id;
-        selectedA = remap(selectedA);
-        selectedB = remap(selectedB);
-        selectedExtra = selectedExtra.map(remap);
+      let snapshots;
+      const aliases = choices.reconcile(library.entries, (id, incoming) => {
+        if (!snapshots) {
+          snapshots = /* @__PURE__ */ new Map();
+          for (const saved of analysisStates.values()) saved.ids.forEach((key, index) => snapshots.set(key, saved.archives[index]));
+          if (previous) for (const entry of previous) snapshots.set(entry.id, entry.archive);
+        }
+        return !snapshots.has(id) || compareLibrarySessions(snapshots.get(id), incoming) !== null;
+      });
+      if (aliases.size) {
+        for (const follower of Object.values(followers)) follower.reconcile(aliases);
+        const remap = (id) => aliases.get(id) || id;
         historySelected = remap(historySelected);
         if (summaryThresholdSource) summaryThresholdSource.id = remap(summaryThresholdSource.id);
         for (const saved of analysisStates.values()) saved.ids = saved.ids.map(remap);
@@ -11850,7 +12156,12 @@ underlying system, so should run in the browser, Node, or Plask.
         const latest = fresh.entries.find((item) => item.id === draft.id || draft.lineage && item.lineage === draft.lineage || item.records.some((record) => record.key === LIBRARY_PREFIX + draft.id));
         if (!latest) throw new Error("This session changed or is unavailable. Your draft is kept in Review unsaved notes.");
         if ((latest.notes || "") !== draft.base && latest.notes !== draft.value && !confirm("Saved notes for this session changed in another tab. Replace them with your draft?")) return;
-        updateLibraryMetadata(latest.id, { notes: draft.value });
+        try {
+          updateLibraryMetadata(latest.id, { notes: draft.value }, latest.notes);
+        } catch (error) {
+          tell(error.message + " Your draft is kept in Review unsaved notes.", true);
+          return;
+        }
         noteDrafts.discard(draft.id);
         updateDraftNotice();
         render(tab);
@@ -11894,19 +12205,19 @@ underlying system, so should run in the browser, Node, or Plask.
     function selectSource(parent, label, id, selected, changed) {
       const wrapper = node(parent, "label", label), select = node(wrapper, "select");
       select.id = id;
-      const matches = filteredSources || sourceOptions(), choices = matches.slice();
+      const matches = filteredSources || sourceOptions(), choices2 = matches.slice();
       const retained = sourceOptions().find((item) => item.id === selected);
       if (!selected) {
         const option = node(select, "option", "Choose a session…");
         option.value = "";
       }
-      if (retained && !choices.some((item) => item.id === selected)) choices.unshift(__spreadProps(__spreadValues({}, retained), { title: retained.title + " (selected; outside filters)" }));
-      if (selected && selected !== "current" && selected !== "live" && !retained) choices.unshift({ id: selected, title: "Session changed or removed — choose another" });
-      for (const item of choices) {
+      if (retained && !choices2.some((item) => item.id === selected)) choices2.unshift(__spreadProps(__spreadValues({}, retained), { title: retained.title + " (selected; outside filters)" }));
+      if (selected && selected !== "current" && selected !== "live" && !retained) choices2.unshift({ id: selected, title: "Session changed or removed — choose another" });
+      for (const item of choices2) {
         const option = node(select, "option", item.title);
         option.value = item.id;
       }
-      if (!selected || choices.some((item) => item.id === selected)) select.value = selected || "";
+      if (!selected || choices2.some((item) => item.id === selected)) select.value = selected || "";
       select.onchange = () => changed(select.value);
       return select.value;
     }
@@ -11952,7 +12263,7 @@ underlying system, so should run in the browser, Node, or Plask.
             readLibrary();
           }
         }
-        const selected = new Set(tab === "summary" ? [selectedA] : [selectedA, selectedB, ...selectedExtra]);
+        const selected = new Set(tab === "summary" ? [summaryPicker.id] : comparePicker.ids());
         const items = tab === "history" ? followedEntries() : sourceOptions().filter((item) => selected.has(item.id));
         candidates = items.filter((item) => !(item.id === "current" && currentArchiveIsReplay) && item.archive.room.toLowerCase() === context.room.toLowerCase() && item.archive.session.sessionStartedAt === runtime.sessionStartedAt && (tab !== "history" || libraryRoom === context.room.toLowerCase()));
         if (!candidates.length) reason = "Choose this favorite model’s current live session to follow new scans.";
@@ -12050,7 +12361,7 @@ underlying system, so should run in the browser, Node, or Plask.
         }
       }
       refreshCards();
-      if ((replaced || firstCapture) && (tab === "summary" && selectedA === "current" || tab === "compare" && [selectedA, selectedB, ...selectedExtra].includes("current"))) render(tab);
+      if ((replaced || firstCapture) && (tab === "summary" && summaryPicker.id === "current" || tab === "compare" && comparePicker.ids().includes("current"))) render(tab);
       else if (analysisView && analysisSources.liveIndex !== currentAnalysisIndex(analysisSources.archives, analysisSources.ids)) refreshAnalysis();
     }
     function favoriteAction(room2, enableOnly = false) {
@@ -12350,10 +12661,8 @@ underlying system, so should run in the browser, Node, or Plask.
       }
       liveComparisonArchive = snapshot;
       followers.compare.reset();
-      selectedA = "live";
-      selectedB = ids[0];
-      selectedExtra = ids.slice(1);
-      Object.assign(analysisFilters, { room: snapshot.room.toLowerCase(), query: "", from: "", to: "" });
+      comparePicker.select(["live", ...ids]);
+      Object.assign(comparePicker.filters, { room: snapshot.room.toLowerCase(), query: "", from: "", to: "" });
       pickerOpen.compare = false;
       compareMode = "saved";
       render("compare");
@@ -12373,7 +12682,7 @@ underlying system, so should run in the browser, Node, or Plask.
         id = "current";
       }
       if (!snapshot) {
-        const room2 = pageRoom !== "unknown" ? pageRoom : libraryRoom && libraryRoom !== "*" ? libraryRoom : analysisFilters.room;
+        const room2 = pageRoom !== "unknown" ? pageRoom : libraryRoom && libraryRoom !== "*" ? libraryRoom : comparePicker.filters.room;
         const latest = room2 ? latestModelSessionIds(state.entries, room2)[0] : null;
         const entry = state.entries.find((item) => item.id === latest);
         if (entry) {
@@ -12385,10 +12694,8 @@ underlying system, so should run in the browser, Node, or Plask.
       liveComparisonArchive = id === "live" ? snapshot : null;
       followers.compare.reset();
       selectionPage = reportPage = 0;
-      selectedA = id;
-      selectedB = ids[0] || "";
-      selectedExtra = ids.slice(1);
-      Object.assign(analysisFilters, { room: (snapshot == null ? void 0 : snapshot.room.toLowerCase()) || (pageRoom === "unknown" ? "" : pageRoom.toLowerCase()), query: "", from: "", to: "" });
+      comparePicker.select([id, ...ids]);
+      Object.assign(comparePicker.filters, { room: (snapshot == null ? void 0 : snapshot.room.toLowerCase()) || (pageRoom === "unknown" ? "" : pageRoom.toLowerCase()), query: "", from: "", to: "" });
       pickerOpen.compare = !ids.length;
       compareMode = "saved";
       render("compare");
@@ -12458,9 +12765,8 @@ underlying system, so should run in the browser, Node, or Plask.
           var _a;
           const ids = latestModelSessionIds(state.entries, room2);
           if (ids.length < 2) return;
-          [selectedA, selectedB] = ids;
-          selectedExtra = ids.slice(2);
-          Object.assign(analysisFilters, { room: room2, query: "", from: "", to: "" });
+          comparePicker.select(ids);
+          Object.assign(comparePicker.filters, { room: room2, query: "", from: "", to: "" });
           pickerOpen.compare = false;
           compareMode = "saved";
           render("compare");
@@ -12473,13 +12779,13 @@ underlying system, so should run in the browser, Node, or Plask.
         history: openHistory,
         compare: (ids) => {
           compareMode = "saved";
-          selectedA = ids[0];
-          selectedB = ids[1];
-          selectedExtra = ids.slice(2);
-          Object.assign(analysisFilters, { room: "", query: "", from: "", to: "" });
+          comparePicker.select(ids);
+          Object.assign(comparePicker.filters, { room: "", query: "", from: "", to: "" });
           render("compare");
         },
+        updatedCount: choices.updatedCount,
         export: (ids) => {
+          if (choices.updatedCount() && !confirm("Some selected sessions were updated since selection. Export their latest saved recordings?")) return;
           downloadDataFile(exportLibrarySelection(ids, runtime.TIERSCOPE_VERSION), "TierScope-library-selection-" + (/* @__PURE__ */ new Date()).toISOString().slice(0, 10) + ".json");
           tell("Selected sessions exported, including titles, notes and favorite models.");
         },
@@ -12495,7 +12801,7 @@ underlying system, so should run in the browser, Node, or Plask.
           tell("Replaying " + (entry.title || entry.archive.room) + ".");
         },
         summary: (entry) => {
-          selectedA = entry.id;
+          summaryPicker.id = entry.id;
           render("summary");
         },
         save: (entry) => downloadDataFile(entry.archive, archiveName(entry.archive)),
@@ -12524,11 +12830,14 @@ underlying system, so should run in the browser, Node, or Plask.
         node(content, "p", state.damaged.length + " unreadable library record(s) were retained.", "tools-muted");
         if (state.unavailable.length) node(content, "p", "Some records could not be read. The displayed storage size excludes them; saving new sessions waits until they can be read.", "tools-muted");
         button(content, "Download unreadable records", downloadUnreadableRecords, "tools-recovery-download");
+        const candidates = state.malformed;
+        if (candidates.length < state.damaged.length) node(content, "p", "Cleanup skips unavailable records and unsupported formats. Refresh to retry reading them.", "tools-muted");
         button(content, "Remove unreadable library records…", () => {
-          if (!confirm("Delete the " + state.damaged.length + " unreadable library record(s)? This cannot be undone.")) return;
-          for (const key of state.damaged) removeLibrarySession(key.slice(LIBRARY_PREFIX.length));
+          if (!confirm("Delete " + candidates.length + " malformed library record(s)? Changed or inaccessible records will be skipped. This cannot be undone.")) return;
+          const removed = removeMalformedLibraryRecords(candidates);
           render("library");
-        });
+          tell("Confirmed removal of " + removed + " of " + candidates.length + " malformed record(s).", removed !== candidates.length);
+        }).disabled = !candidates.length;
       }
       const actions = node(content, "div", void 0, "tools-actions tools-library-management");
       actions.id = "tools-library-management";
@@ -12551,7 +12860,7 @@ underlying system, so should run in the browser, Node, or Plask.
     }
     function metricStrip(parent, changed, id = "tools-metric") {
       const rowKeys = { room: "roomTotal", withTokens: "withtokens", anonymous: "anon" };
-      const choices = Object.entries(ANALYSIS_METRICS).map(([key, label]) => {
+      const choices2 = Object.entries(ANALYSIS_METRICS).map(([key, label]) => {
         const row = runtime.PANEL_ROWS.find((row2) => row2.key === (rowKeys[key] || key));
         return {
           key,
@@ -12560,7 +12869,7 @@ underlying system, so should run in the browser, Node, or Plask.
           color: key === "total" ? "var(--panel-secondary)" : row.color
         };
       });
-      return renderMetricStrip(parent, choices, metric, action((value) => {
+      return renderMetricStrip(parent, choices2, metric, action((value) => {
         rememberAnalysis({ metric: value });
         changed();
       }), id);
@@ -12687,6 +12996,7 @@ underlying system, so should run in the browser, Node, or Plask.
         return null;
       }
       const pickerTab = comparing ? "compare" : "summary";
+      const selection = comparing ? comparePicker : summaryPicker;
       const picker = node(content, "details");
       picker.id = "tools-recording-picker";
       picker.open = pickerOpen[pickerTab];
@@ -12694,9 +13004,9 @@ underlying system, so should run in the browser, Node, or Plask.
       picker.ontoggle = () => {
         if (picker.isConnected) pickerOpen[pickerTab] = picker.open;
       };
-      recordingFilters(picker, sourceOptions(), analysisFilters, "tools-analysis", () => render(tab));
+      recordingFilters(picker, sourceOptions(), selection.filters, "tools-analysis", () => render(tab));
       try {
-        filteredSources = filterLibraryEntries(sourceOptions(), analysisFilters);
+        filteredSources = filterLibraryEntries(sourceOptions(), selection.filters);
       } catch (error) {
         filteredSources = [];
         tell(error.message, true);
@@ -12715,34 +13025,33 @@ underlying system, so should run in the browser, Node, or Plask.
         selectNewFollowSource();
         render(tab);
       }, "tools-refresh-snapshot");
-      selectedA = selectSource(sourceControls, comparing ? "A " : "Session ", "tools-source-a", selectedA, (value) => {
-        selectedA = value;
+      selection.id = selectSource(sourceControls, comparing ? "A " : "Session ", "tools-source-a", selection.id, (value) => {
+        selection.id = value;
         selectNewFollowSource();
         render(tab);
       });
       if (comparing) {
         const matchingSaved = filteredSources.filter((item) => item.id !== "current" && item.id !== "live");
         const all = button(picker, "Compare all matching saved sessions", () => {
-          [selectedA, selectedB] = matchingSaved.map((item) => item.id);
-          selectedExtra = matchingSaved.slice(2).map((item) => item.id);
+          comparePicker.select(matchingSaved.map((item) => item.id));
           followers.compare.reset();
           selectionPage = reportPage = 0;
           pickerOpen.compare = false;
           render("compare");
         }, "tools-compare-all-matching");
         all.disabled = matchingSaved.length < 2;
-        if (!selectedB) {
-          const anchor = sourceOptions().find((item) => item.id === selectedA);
-          selectedB = anchor ? previousModelSessionIds(library.entries, anchor.archive)[0] || "" : "";
+        if (!comparePicker.second) {
+          const anchor = sourceOptions().find((item) => item.id === comparePicker.id);
+          comparePicker.second = anchor ? previousModelSessionIds(library.entries, anchor.archive)[0] || "" : "";
         }
-        selectedB = selectSource(sourceControls, "B ", "tools-source-b", selectedB, (value) => {
-          selectedB = value;
+        comparePicker.second = selectSource(sourceControls, "B ", "tools-source-b", comparePicker.second, (value) => {
+          comparePicker.second = value;
           selectNewFollowSource();
           render(tab);
         });
-        selectionPage = Math.min(selectionPage, Math.max(0, Math.ceil(selectedExtra.length / 25) - 1));
-        const visibleExtra = selectedExtra.length > 28 ? selectedExtra.slice(selectionPage * 25, (selectionPage + 1) * 25) : selectedExtra;
-        const selectedList = selectedExtra.length > 28 ? node(sourceControls, "div", void 0, "tools-selected-sessions") : null;
+        selectionPage = Math.min(selectionPage, Math.max(0, Math.ceil(comparePicker.extra.length / 25) - 1));
+        const visibleExtra = comparePicker.extra.length > 28 ? comparePicker.extra.slice(selectionPage * 25, (selectionPage + 1) * 25) : comparePicker.extra;
+        const selectedList = comparePicker.extra.length > 28 ? node(sourceControls, "div", void 0, "tools-selected-sessions") : null;
         if (selectedList) selectedList.id = "tools-selected-sessions";
         visibleExtra.forEach((id, offset) => {
           const index = selectedList ? selectionPage * 25 + offset : offset;
@@ -12752,18 +13061,18 @@ underlying system, so should run in the browser, Node, or Plask.
             row.dataset.selectedSession = id;
             node(row, "span", comparisonLabel(index + 2) + " · " + ((item == null ? void 0 : item.title) || "Session unavailable"));
             button(row, "Remove " + comparisonLabel(index + 2), () => {
-              selectedExtra.splice(index, 1);
+              comparePicker.extra.splice(index, 1);
               render(tab);
             });
             return;
           }
-          selectedExtra[index] = selectSource(sourceControls, comparisonLabel(index + 2) + " ", "tools-source-" + comparisonLabel(index + 2).toLowerCase(), id, (value) => {
-            selectedExtra[index] = value;
+          comparePicker.extra[index] = selectSource(sourceControls, comparisonLabel(index + 2) + " ", "tools-source-" + comparisonLabel(index + 2).toLowerCase(), id, (value) => {
+            comparePicker.extra[index] = value;
             selectNewFollowSource();
             render(tab);
           });
           button(sourceControls, "Remove " + comparisonLabel(index + 2), () => {
-            selectedExtra.splice(index, 1);
+            comparePicker.extra.splice(index, 1);
             render(tab);
           });
         });
@@ -12774,19 +13083,19 @@ underlying system, so should run in the browser, Node, or Plask.
             render(tab);
           }, "tools-selection-previous");
           back.disabled = selectionPage === 0;
-          node(pages, "span", "Extra sessions " + (selectionPage * 25 + 1) + "–" + Math.min(selectedExtra.length, (selectionPage + 1) * 25) + " of " + selectedExtra.length, "tools-muted").id = "tools-selection-page";
+          node(pages, "span", "Extra sessions " + (selectionPage * 25 + 1) + "–" + Math.min(comparePicker.extra.length, (selectionPage + 1) * 25) + " of " + comparePicker.extra.length, "tools-muted").id = "tools-selection-page";
           const next2 = button(pages, "Next selected ›", () => {
             selectionPage++;
             render(tab);
           }, "tools-selection-next");
-          next2.disabled = (selectionPage + 1) * 25 >= selectedExtra.length;
+          next2.disabled = (selectionPage + 1) * 25 >= comparePicker.extra.length;
         }
-        const used = /* @__PURE__ */ new Set([selectedA, selectedB, ...selectedExtra]);
-        const count = [selectedA, selectedB, ...selectedExtra].filter((id) => !!id).length;
+        const used = new Set(comparePicker.ids());
+        const count = comparePicker.ids().filter((id) => !!id).length;
         const next = filteredSources.find((item) => !used.has(item.id));
         const add = button(sourceControls, "Add session", () => {
           if (next) {
-            selectedExtra.push(next.id);
+            comparePicker.extra.push(next.id);
             render(tab);
           }
         }, "tools-compare-add");
@@ -12837,7 +13146,7 @@ underlying system, so should run in the browser, Node, or Plask.
           historySelected = id;
         },
         summary: action((id) => {
-          selectedA = id;
+          summaryPicker.id = id;
           render("summary");
         }),
         replay: action((id) => {
@@ -12850,9 +13159,8 @@ underlying system, so should run in the browser, Node, or Plask.
         metricControl: (parent) => metricStrip(parent, () => render("history"), "tools-history-metric"),
         compare: (ids) => {
           var _a;
-          [selectedA, selectedB] = ids;
-          selectedExtra = ids.slice(2);
-          Object.assign(analysisFilters, { room: libraryRoom, query: "", from: "", to: "" });
+          comparePicker.select(ids);
+          Object.assign(comparePicker.filters, { room: libraryRoom, query: "", from: "", to: "" });
           pickerOpen.compare = false;
           compareMode = "saved";
           render("compare");
@@ -12988,9 +13296,7 @@ underlying system, so should run in the browser, Node, or Plask.
         analysisView.update(series, endMs, ANALYSIS_METRICS[metric], axisMode, config);
         return;
       }
-      const saved = analysisStates.get(tab);
-      const same = saved && (saved.state.axisMode || "elapsed") === axisMode && saved.ids.length === ids.length && ids.every((id, index) => saved.archives[saved.ids.indexOf(id)] === archives[index]);
-      const restored = same ? __spreadProps(__spreadValues({}, saved.state), { hidden: saved.state.hidden.map((index) => ids.indexOf(saved.ids[index])) }) : null;
+      const restored = restoreAnalysisChartState(analysisStates.get(tab), ids, archives, axisMode, endMs);
       const view = renderAnalysisChart(content, series, labels, endMs, ANALYSIS_METRICS[metric], restored, axisMode, config);
       const range = dialog.querySelector("#tools-comparison-range");
       if (range) view.settings.appendChild(range);
@@ -13023,10 +13329,7 @@ underlying system, so should run in the browser, Node, or Plask.
           recentView = renderRecentComparison(content, {
             state: recentState,
             currentRoom: getModelName(),
-            readEntries: () => {
-              const saved = readLibrary();
-              return { entries: saved.entries, error: saved.unavailable.length || saved.damaged.length ? "Some saved sessions could not be read; the displayed set may be incomplete." : "" };
-            },
+            readEntries: (at) => libraryReader2.readRecent(at, RECENT_COMPARISON_MS),
             getMetric: () => metric,
             metricControl: (parent, changed) => metricStrip(parent, changed, "tools-recent-metric")
           });
@@ -13063,19 +13366,19 @@ underlying system, so should run in the browser, Node, or Plask.
       controls.hidden = false;
       message.textContent = "";
       const optionById = new Map(options2.map((item) => [item.id, item]));
-      const a = optionById.get(selectedA), b = optionById.get(selectedB);
-      if (!a || comparing && (!b || selectedExtra.some((id) => !optionById.has(id)))) {
+      const a = optionById.get(comparing ? comparePicker.id : summaryPicker.id), b = optionById.get(comparePicker.second);
+      if (!a || comparing && (!b || comparePicker.extra.some((id) => !optionById.has(id)))) {
         controls.hidden = true;
         node(overview, "p", "Choose available sessions in each slot. A previous selection may have changed or been removed; clear filters to find another session.");
         return;
       }
       if (comparing) {
-        if ((/* @__PURE__ */ new Set([selectedA, selectedB, ...selectedExtra])).size !== 2 + selectedExtra.length) {
+        if (new Set(comparePicker.ids()).size !== 2 + comparePicker.extra.length) {
           controls.hidden = true;
           node(overview, "p", "Choose a different session in each comparison slot.");
           return;
         }
-        const ids = [selectedA, selectedB, ...selectedExtra], recordings = ids.map((id) => optionById.get(id));
+        const ids = comparePicker.ids(), recordings = ids.map((id) => optionById.get(id));
         const archives = recordings.map((item) => item.archive);
         const { summaries, statisticsLabels, unavailable, series, axisMs } = savedComparison.prepare(
           archives,
@@ -13158,8 +13461,8 @@ underlying system, so should run in the browser, Node, or Plask.
         if (pendingBackup.recovery) node(content, "p", "This is a partial backup. " + pendingBackup.recovery.omittedLibraryKeys.length + " unreadable library entries were excluded when it was created; they cannot be restored from this file.", "tools-muted");
         node(content, "p", pendingBackup.rooms.length + " rooms · " + (Object.keys(pendingBackup.preferences).length + (pendingBackup.analysisPreferences ? 1 : 0)) + " saved preferences · " + pendingBackup.library.length + " sessions", "tools-muted");
         node(content, "p", pendingBackup.favoriteModels.length + " favorite models. Restoring Library adds these where no local model choice exists.", "tools-muted");
-        const choices = node(content, "div", void 0, "tools-actions");
-        const highs = checkbox(choices, "tools-restore-highs", "Merge ATH"), preferences2 = checkbox(choices, "tools-restore-preferences", "Restore preferences"), recordings = checkbox(choices, "tools-restore-library", "Add sessions and favorite models");
+        const choices2 = node(content, "div", void 0, "tools-actions");
+        const highs = checkbox(choices2, "tools-restore-highs", "Merge ATH"), preferences2 = checkbox(choices2, "tools-restore-preferences", "Restore preferences"), recordings = checkbox(choices2, "tools-restore-library", "Add sessions and favorite models");
         button(content, "Restore selected data", () => {
           if (!highs.checked && !preferences2.checked && !recordings.checked) throw new Error("Choose at least one kind of data to restore.");
           if (!confirm("Restore the selected backup data?\n\nATH will be merged, library sessions added or updated with fuller versions, and selected saved preferences replaced. Your live session is not replaced." + (pendingBackup.recovery ? "\n\nThis partial backup excludes " + pendingBackup.recovery.omittedLibraryKeys.length + " unreadable library entries." : ""))) return;
@@ -13480,11 +13783,6 @@ underlying system, so should run in the browser, Node, or Plask.
     updatePanelOptions();
   }
 
-  // src/acquisition-context.js
-  function isAcquisitionCurrent(context) {
-    return acquisitionContextIsCurrent(context, location.href);
-  }
-
   // src/session-persistence.js
   function restoreSessionState(data) {
     var snapshot = createPlaybackSnapshot(data.history);
@@ -13563,14 +13861,19 @@ underlying system, so should run in the browser, Node, or Plask.
     if (!model || model === "unknown") return false;
     leavePlayback(false);
     var key = getStorageKey(model);
+    runtime.activeSessionStorageKey = null;
+    runtime.activeRoomEpoch = null;
+    const epoch = getRoomEpoch(key);
+    if (typeof epoch !== "string" || !/^[a-z0-9-]{1,160}$/i.test(epoch)) throw new Error("Invalid room reset identifier.");
+    runtime.activeRoomEpoch = epoch;
     runtime.activeSessionStorageKey = key;
-    runtime.activeRoomEpoch = getRoomEpoch(key);
     runtime.sessionStorageNotice = "";
     var allTime = readAllTimeHighs(model);
     var saved = inspectStoredSession(model, true);
     if (saved.protected || !saved.data) return false;
     var age = Date.now() - saved.data.timestamp;
     restoreSessionState(saved.data);
+    bindRestoredLiveModel(model, saved.recordKey, saved.data.timestamp);
     if (!allTime.error && allTime.epoch === "initial" && !allTime.keys.length && saved.data.history.timestamps.length) {
       storeAllTimeHighs(model, sessionAllTimeHighs(saved.data, "saved"));
     }
@@ -13653,7 +13956,7 @@ underlying system, so should run in the browser, Node, or Plask.
     return nextSessionAbsence(Object.assign({}, snapshot, { observedAt: Date.now() }));
   }
   function checkAbsenceStop() {
-    if (runtime.isStopped || !runtime.isAutoRefreshOn || runtime.absenceOverrideActive) return false;
+    if (runtime.isStopped || !runtime.isAutoRefreshOn || runtime.absenceOverrideActive || !isRoomSessionCurrent()) return false;
     if (pauseSessionForAbsence(Date.now(), runtime.ABSENCE_PAUSE_MS)) {
       invalidateAcquisition();
       stopTrackingTimer();
@@ -13671,21 +13974,22 @@ underlying system, so should run in the browser, Node, or Plask.
     return false;
   }
   function updateStopControls() {
+    var ready = isRoomSessionCurrent();
     var reset = document.getElementById("btn-main-reset");
     if (reset) {
-      reset.disabled = !isBroadcastRoom();
+      reset.disabled = !ready;
       reset.style.opacity = reset.disabled ? "0.5" : "1";
       reset.title = reset.disabled ? "Open a room to reset tracking" : "Reset all tracking data";
     }
     var stop = document.getElementById("btn-control-stop");
     if (stop) {
-      stop.disabled = runtime.isStopped || !isBroadcastRoom();
+      stop.disabled = runtime.isStopped || !ready;
       stop.style.opacity = stop.disabled ? "0.5" : "1";
     }
     ["btn-auto", "btn-control-auto"].forEach(function(id) {
       var button = document.getElementById(id);
       if (!button) return;
-      button.disabled = !isBroadcastRoom();
+      button.disabled = !ready;
       if (button.disabled) {
         button.title = "Open a broadcast room to track";
         button.setAttribute("aria-label", "Open a broadcast room to track");
@@ -13699,6 +14003,7 @@ underlying system, so should run in the browser, Node, or Plask.
     });
   }
   function stopTracking(reason) {
+    if (!isRoomSessionCurrent()) return;
     if (!stopLiveSession(reason, Date.now(), runtime.ABSENCE_STOP_MS)) return;
     invalidateAcquisition();
     stopCountdown();
@@ -13708,13 +14013,14 @@ underlying system, so should run in the browser, Node, or Plask.
     updateTrackingTimer();
     updateStopControls();
     updateDisplay();
-    updateCountdownDisplay();
-    updateAcquisitionStatus();
+    updateCountdownDisplay(true);
     saveSession(getModelName());
   }
   function startNewSession() {
-    if (!runtime.isStopped) return;
+    if (!runtime.isStopped || !isRoomSessionCurrent()) return;
+    var generation = runtime.initGuard;
     if (!confirm("Start a new session?\n\nThe chart and elapsed time will start from zero. Export this stopped session first if you want to keep a report, CSV or GIF. Its saved record is retained until normal storage cleanup.")) return;
+    if (generation !== runtime.initGuard || !runtime.isStopped || !isRoomSessionCurrent()) return;
     saveSession(getModelName());
     runtime.tabRecords.delete(getStorageKey(getModelName()));
     resetTrackingData(false);
@@ -13737,7 +14043,7 @@ underlying system, so should run in the browser, Node, or Plask.
     checkTrendAutoEscalation();
   }
   function startTrackingTimer() {
-    if (!isBroadcastRoom()) return;
+    if (!isRoomSessionCurrent()) return;
     if (!startSessionClock(Date.now())) return;
     startAcquisitionClock("trackingTimerInterval", updateTrackingTimer, 1e3);
     updateTrackingTimer();
@@ -13753,15 +14059,16 @@ underlying system, so should run in the browser, Node, or Plask.
     stopAcquisitionClock("trackingTimerInterval");
   }
   function resetAllTracking() {
-    if (!isBroadcastRoom()) return;
+    if (!isRoomSessionCurrent()) return;
+    var generation = runtime.initGuard;
     if (!confirm("Reset all tracking data?\n\nThis will clear:\n- All session history\n- Trend tracking\n- Elapsed timer\n\nA new scan will start immediately.")) {
       return;
     }
-    resetTrackingData(true);
+    if (generation === runtime.initGuard) resetTrackingData(true);
   }
   function resetTrackingData(deleteSaved) {
     var modelName = getModelName();
-    if (modelName === "unknown") return;
+    if (!isRoomSessionCurrent(modelName)) return;
     saveSession(modelName, true);
     leavePlayback(false);
     cancelGifExport();
@@ -13802,8 +14109,9 @@ underlying system, so should run in the browser, Node, or Plask.
     scheduleNextAcquisition(seconds, Date.now(), effectiveRequestDeadline(policy), runtime.isStopped);
     updateCountdownDisplay();
   }
-  function updateCountdownDisplay() {
+  function updateCountdownDisplay(includeAcquisition = false) {
     refreshConnectionState();
+    const refreshStatus = includeAcquisition ? updateAcquisitionStatus : updateMiniFreshness;
     if (!isBroadcastRoom()) {
       ["auto-status", "expanded-countdown", "control-next-scan"].forEach(function(id) {
         var element = document.getElementById(id);
@@ -13813,15 +14121,14 @@ underlying system, so should run in the browser, Node, or Plask.
           element.style.color = "var(--panel-muted)";
         }
       });
-      updateMiniFreshness();
+      refreshStatus();
       return;
     }
     if (checkAbsenceStop()) return;
-    var policy = readRequestPolicy();
+    const status = readRequestStatus(), { policy, deadline, message: policyMessage } = status;
     if (policy.blocked && runtime.isAutoRefreshOn) pauseForAccessRestriction();
-    var policyMessage = requestPolicyMessage(policy);
-    refreshAcquisitionCountdown(Date.now(), effectiveRequestDeadline(policy), runtime.isAutoRefreshOn);
-    updateMiniFreshness();
+    refreshAcquisitionCountdown(Date.now(), deadline, runtime.isAutoRefreshOn);
+    refreshStatus(status);
     var fallbackWait = getDOMFallbackWaitSeconds(getModelName());
     var timingTitle = "Next API attempt after the countdown. " + (fallbackWait > 0 ? "DOM fallback eligible in " + fallbackWait + "s if the API fails." : "DOM fallback eligible if the API fails.");
     var statusEl = document.getElementById("auto-status");
@@ -13899,7 +14206,7 @@ underlying system, so should run in the browser, Node, or Plask.
         if (!el) return;
         el.textContent = policyMessage;
         el.style.color = "var(--panel-warning)";
-        el.title = policyMessage + requestFailureExplanation(policy) + (policy.blocked ? ". Automatic scans stopped. After resolving access, use Resume to retry." : ". No API or DOM acquisition before " + new Date(effectiveRequestDeadline(policy)).toLocaleString() + ".");
+        el.title = policyMessage + requestFailureExplanation(policy) + (policy.blocked ? ". Automatic scans stopped. After resolving access, use Resume to retry." : ". No API or DOM acquisition before " + new Date(deadline).toLocaleString() + ".");
       });
       return;
     }
@@ -13933,13 +14240,13 @@ underlying system, so should run in the browser, Node, or Plask.
   }
   function startCountdown() {
     stopAcquisitionClock("countdownInterval");
-    if (!isBroadcastRoom() || runtime.isStopped) return;
+    if (!isRoomSessionCurrent() || runtime.isStopped) return;
     if (!runtime.nextScanAt) resetCountdown();
     updateCountdownDisplay();
     if (runtime.isStopped) return;
     startAcquisitionClock("countdownInterval", function() {
-      if (!runtime.isAutoRefreshOn || runtime.isScanning) return;
-      updateCountdownDisplay();
+      if (!runtime.isAutoRefreshOn || runtime.isScanning || !isRoomSessionCurrent()) return;
+      updateCountdownDisplay(true);
       if (isBrowserOffline()) return;
       if (runtime.countdownSeconds <= 0) {
         lifecycleEffects.scan(true);
@@ -13950,7 +14257,7 @@ underlying system, so should run in the browser, Node, or Plask.
     stopAcquisitionClock("countdownInterval");
   }
   function pauseAutoRefresh() {
-    if (runtime.isStopped) return;
+    if (runtime.isStopped || !isRoomSessionCurrent()) return;
     if (isAbsencePaused()) {
       invalidateAcquisition();
     }
@@ -13959,16 +14266,11 @@ underlying system, so should run in the browser, Node, or Plask.
     stopTrackingTimer();
     updateTrackingTimer();
     updateStopControls();
-    updateCountdownDisplay();
-    updateAcquisitionStatus();
+    updateCountdownDisplay(true);
     saveSession(getModelName());
   }
   function toggleAutoRefresh() {
-    if (!isBroadcastRoom()) {
-      updateStopControls();
-      updateCountdownDisplay();
-      return;
-    }
+    if (!isRoomSessionCurrent()) return;
     if (runtime.isStopped) {
       startNewSession();
       return;
@@ -14005,7 +14307,7 @@ underlying system, so should run in the browser, Node, or Plask.
       return;
     }
     var room2 = getModelName();
-    if (!isBroadcastRoom() || location.href !== runtime.lastUrl || runtime.activeSessionStorageKey !== getStorageKey(room2) || runtime.isStopped || !runtime.isAutoRefreshOn || runtime.isPaused && !isAbsencePaused()) return;
+    if (!isRoomSessionCurrent(room2) || runtime.isStopped || !runtime.isAutoRefreshOn || runtime.isPaused && !isAbsencePaused()) return;
     var policy = readRequestPolicy();
     if (policy.blocked) return;
     scheduleConnectionRecovery(Date.now() + 5e3 + Math.floor(Math.random() * 5e3), responseRetryDeadline(policy));
@@ -14014,8 +14316,7 @@ underlying system, so should run in the browser, Node, or Plask.
   }
   function initializeConnectionRecovery() {
     var changed = function() {
-      updateCountdownDisplay();
-      updateAcquisitionStatus();
+      updateCountdownDisplay(true);
     };
     window.addEventListener("offline", changed);
     window.addEventListener("online", changed);
@@ -14231,16 +14532,14 @@ underlying system, so should run in the browser, Node, or Plask.
     };
     if (!setAcquisitionWaiting(context, location.href, true)) throw Object.assign(new Error("API request deferred."), { requestDeferred: true });
     try {
-      updateCountdownDisplay();
-      updateAcquisitionStatus();
+      updateCountdownDisplay(true);
     } catch (error) {
       log("Request status display unavailable: " + error.message);
     }
     var ready = await requestCoordinator.waitForSlot(canRequest);
     if (!ready || !canRequest() || !setAcquisitionWaiting(context, location.href, false)) throw Object.assign(new Error("API request deferred."), { requestDeferred: true });
     try {
-      updateCountdownDisplay();
-      updateAcquisitionStatus();
+      updateCountdownDisplay(true);
     } catch (error) {
       log("Request status display unavailable: " + error.message);
     }
@@ -14427,7 +14726,8 @@ underlying system, so should run in the browser, Node, or Plask.
     return beginAcceptedSample(snapshot, modelName, Date.now(), getSessionSamplePolicy());
   }
   async function performScanThenReturn(returnToChat) {
-    if (!isBroadcastRoom()) return;
+    var room2 = getModelName();
+    if (!isRoomSessionCurrent(room2)) return;
     if (typeof returnToChat === "undefined") returnToChat = true;
     if (checkAbsenceStop()) return;
     if (runtime.isScanning || runtime.isStopped) return;
@@ -14439,8 +14739,7 @@ underlying system, so should run in the browser, Node, or Plask.
     }
     if (isBrowserOffline()) {
       markSessionGap();
-      updateCountdownDisplay();
-      updateAcquisitionStatus();
+      updateCountdownDisplay(true);
       return;
     }
     var deadline = effectiveRequestDeadline(policy);
@@ -14448,7 +14747,7 @@ underlying system, so should run in the browser, Node, or Plask.
       updateCountdownDisplay();
       return;
     }
-    var context = beginAcquisition(location.href, getModelName(), __spreadProps(__spreadValues({}, policy), { until: deadline }), Date.now(), runtime.isStopped);
+    var context = beginAcquisition(location.href, room2, __spreadProps(__spreadValues({}, policy), { until: deadline }), Date.now(), runtime.isStopped);
     if (!context) return;
     var priorState = null;
     var sampleCommitted = false;
@@ -14508,7 +14807,7 @@ underlying system, so should run in the browser, Node, or Plask.
       }
       log((sampleCommitted ? "Accepted sample retained despite an effect failure: " : "Error during scan; retaining previous valid data: ") + err.message);
     } finally {
-      if (finishAcquisition(context, location.href)) {
+      if (finishAcquisition(context) && isAcquisitionCurrent(context)) {
         try {
           resetCountdown();
         } catch (error) {
@@ -14667,12 +14966,19 @@ underlying system, so should run in the browser, Node, or Plask.
     var btnMainReset = document.getElementById("btn-main-reset");
     var btnControlAuto = document.getElementById("btn-control-auto");
     var opacitySlider = document.getElementById("opacity-slider");
-    if (btnMainReset) btnMainReset.addEventListener("click", resetAllTracking);
-    if (btnControlAuto) btnControlAuto.addEventListener("click", toggleAutoRefresh);
+    const panelGeneration = runtime.initGuard;
+    const currentRoom = () => panelGeneration === runtime.initGuard && isRoomSessionCurrent();
+    const toggleTracking = () => {
+      if (currentRoom()) toggleAutoRefresh();
+    };
+    if (btnMainReset) btnMainReset.addEventListener("click", () => {
+      if (currentRoom()) resetAllTracking();
+    });
+    if (btnControlAuto) btnControlAuto.addEventListener("click", toggleTracking);
     document.getElementById("btn-control-stop").onclick = function() {
-      if (runtime.isStopped) return;
+      if (runtime.isStopped || !currentRoom()) return;
       if (!confirm("Stop this session?\n\nHistory will remain available for Replay and downloads, but this session cannot be resumed. Starting again begins a new session.")) return;
-      stopTracking("manual");
+      if (currentRoom()) stopTracking("manual");
     };
     updateContainerOpacity(runtime.panelBackgroundPercent);
     if (opacitySlider) {
@@ -14748,7 +15054,7 @@ underlying system, so should run in the browser, Node, or Plask.
     }
     if (btnToggle) btnToggle.onclick = toggleView;
     if (btnExpand) btnExpand.onclick = toggleView;
-    if (btnAuto) btnAuto.onclick = toggleAutoRefresh;
+    if (btnAuto) btnAuto.onclick = toggleTracking;
     if (btnTimerDown) btnTimerDown.onclick = function() {
       adjustTimer(-10);
     };
@@ -14800,12 +15106,34 @@ underlying system, so should run in the browser, Node, or Plask.
   // src/startup.js
   function scheduleInit(delay) {
     var generation = runtime.initGuard;
-    var url = location.href;
-    setTimeout(function() {
+    setTimeout(onCurrentPage(generation, init), delay);
+  }
+  function onCurrentPage(generation, action) {
+    return function activate() {
+      if (generation !== runtime.initGuard) return;
+      if (runtime.lastUrl !== location.href) {
+        setTimeout(activate, 500);
+        return;
+      }
+      action();
+    };
+  }
+  function showStorageRetry(generation) {
+    var _a;
+    const url = location.href, retry = document.createElement("button");
+    (_a = document.getElementById("cb-tier-tracker")) == null ? void 0 : _a.remove();
+    retry.type = "button";
+    retry.id = "tierscope-retry-storage";
+    retry.style.cssText = "position:fixed;top:80px;right:20px;z-index:999999;background:#191923;color:#fff;border:1px solid #ff69b4;border-radius:6px;padding:12px;cursor:pointer";
+    retry.textContent = "TierScope could not load this room. Retry session recovery";
+    retry.onclick = () => {
       if (generation === runtime.initGuard && url === location.href) init();
-    }, delay);
+    };
+    document.body.appendChild(retry);
   }
   function init() {
+    var _a;
+    (_a = document.getElementById("tierscope-retry-storage")) == null ? void 0 : _a.remove();
     try {
       initializeBackgroundTracking();
     } catch (error) {
@@ -14824,14 +15152,23 @@ underlying system, so should run in the browser, Node, or Plask.
     if (runtime.freshnessInterval) clearInterval(runtime.freshnessInterval);
     runtime.freshnessInterval = setInterval(function() {
       retrySamplePresentation();
-      updateAcquisitionStatus();
-      updateCountdownDisplay();
+      if (runtime.countdownInterval === null || !runtime.isAutoRefreshOn || runtime.isScanning) updateCountdownDisplay(true);
     }, 1e3);
     var isRoom = isBroadcastRoom();
     var modelName = getModelName();
     var loaded = false;
     if (isRoom && modelName !== "unknown") {
-      loaded = loadSession(modelName);
+      try {
+        loaded = loadSession(modelName);
+      } catch (error) {
+        runtime.activeSessionStorageKey = null;
+        runtime.activeRoomEpoch = null;
+        clearInterval(runtime.freshnessInterval);
+        publishLiveModelSource();
+        log("Room startup paused: " + error.message);
+        showStorageRetry(myGeneration);
+        return;
+      }
     }
     if (!loaded) {
       selectPanelMinimized(!isRoom);
@@ -14888,11 +15225,11 @@ underlying system, so should run in the browser, Node, or Plask.
     } else if (isRoom && modelName !== "unknown" && !loaded && runtime.isAutoRefreshOn && !runtime.isPaused) {
       var initialScan = performScanThenReturn(true);
       var startupContext = { epoch: runtime.scanEpoch, generation: myGeneration, url: location.href };
-      initialScan.then(function() {
+      initialScan.then(onCurrentPage(myGeneration, function() {
         if (!isAcquisitionCurrent(startupContext) || !runtime.isAutoRefreshOn || runtime.isPaused) return;
         startTrackingTimer();
         startCountdown();
-      }).catch(function(error) {
+      })).catch(function(error) {
         log("Could not finish initial scan setup: " + error.message);
       });
     } else {
@@ -14904,6 +15241,7 @@ underlying system, so should run in the browser, Node, or Plask.
           log("Init " + myGeneration + " superseded by newer generation");
           return;
         }
+        if (!isRoomSessionCurrent(modelName)) return;
         attempts++;
         if (isRoom && modelName !== "unknown" || document.querySelector(runtime.DOM_SELECTORS.userListTab) || attempts >= maxAttempts) {
           clearInterval(checkInterval);
@@ -14919,8 +15257,7 @@ underlying system, so should run in the browser, Node, or Plask.
           if (!runtime.isPaused) {
             performScanThenReturn(true);
           }
-          setTimeout(function() {
-            if (myGeneration !== runtime.initGuard) return;
+          setTimeout(onCurrentPage(myGeneration, function() {
             if (runtime.isStopped) {
               updateStopControls();
               updateCountdownDisplay();
@@ -14953,18 +15290,20 @@ underlying system, so should run in the browser, Node, or Plask.
               }
               updateTrackingTimer();
             }
-          }, 2002);
+          }), 2002);
         }
       }, 1e3);
     }
     startAcquisitionClock("healthCheckInterval", function() {
-      if (myGeneration === runtime.initGuard && !isBrowserOffline() && !runtime.isStopped && !isAbsencePaused() && runtime.lastAcquisitionAttemptSource === "DOM" && !runtime.isScanning) {
+      if (myGeneration === runtime.initGuard && !isBrowserOffline() && !runtime.isStopped && !isAbsencePaused() && runtime.lastAcquisitionAttemptSource === "DOM" && !runtime.isScanning && isRoomSessionCurrent(modelName)) {
         validateDOMHealth();
       }
     }, 3e4);
   }
   function checkUrlChange() {
+    var _a;
     if (location.href !== runtime.lastUrl) {
+      (_a = document.getElementById("tierscope-retry-storage")) == null ? void 0 : _a.remove();
       stopAthActivity();
       if (runtime.panelOptionsCleanup) {
         runtime.panelOptionsCleanup();
@@ -14977,6 +15316,9 @@ underlying system, so should run in the browser, Node, or Plask.
       }
       runtime.lastUrl = location.href;
       runtime.activeSessionStorageKey = null;
+      var oldPanel = document.getElementById("cb-tier-tracker");
+      if (oldPanel) oldPanel.inert = true;
+      updateStopControls();
       publishLiveModelSource();
       stopCountdown();
       resetAcquisitionForRoom();
@@ -14997,7 +15339,7 @@ underlying system, so should run in the browser, Node, or Plask.
 
   // src/bootstrap.js
   function initializeRuntime() {
-    runtime.TIERSCOPE_VERSION = "3.34.0";
+    runtime.TIERSCOPE_VERSION = "3.35.0";
     runtime.API_TIMEOUT_MS = 1e4;
     runtime.DEFAULT_API_INTERVAL_SECONDS = 60;
     runtime.DOM_FALLBACK_INTERVAL_SECONDS = 60;
@@ -15353,7 +15695,14 @@ underlying system, so should run in the browser, Node, or Plask.
     initializeLiveModelSources();
     window.addEventListener("pagehide", stopLiveModelSources);
     window.addEventListener("pageshow", function(event) {
-      if (event.persisted) initializeLiveModelSources();
+      if (event.persisted) {
+        initializeLiveModelSources();
+        try {
+          initializeBackgroundTracking();
+        } catch (error) {
+          log("Background tracking could not resume: " + error.message);
+        }
+      }
     });
     window.addEventListener("beforeunload", function() {
       stopAthActivity();

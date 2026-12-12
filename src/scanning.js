@@ -1,5 +1,5 @@
 import { parseGetChatUserListResponse, validateRoomSnapshot as validateUserListSnapshot } from './user-list-data.js';
-import { isAcquisitionCurrent } from './acquisition-context.js';
+import { isAcquisitionCurrent, isRoomSessionCurrent } from './acquisition-context.js';
 import { beginAcquisition, clearDOMFailures, deferDOMFallback, finishAcquisition, noteAcquisitionSource, setAcquisitionWaiting } from './acquisition-state.js';
 import { diagnostic } from './diagnostics.js';
 import { isBrowserOffline } from './connection-status.js';
@@ -17,7 +17,7 @@ import { runtime } from './runtime.js';
 import { requestCoordinator } from './request-coordination.js';
 import { saveSession } from './session-persistence.js';
 import { isAbsencePaused } from './session-selectors.js';
-import { getModelName, isBroadcastRoom, log } from './utils.js';
+import { getModelName, log } from './utils.js';
 
 export { parseGetChatUserListResponse } from './user-list-data.js';
 
@@ -37,11 +37,11 @@ export async function acquireAPISnapshot(context) {
             !isBrowserOffline() && !policy.blocked && effectiveRequestDeadline(policy) <= Date.now();
     };
     if (!setAcquisitionWaiting(context, location.href, true)) throw Object.assign(new Error('API request deferred.'), {requestDeferred: true});
-    try { updateCountdownDisplay(); updateAcquisitionStatus(); }
+    try { updateCountdownDisplay(true); }
     catch (error) { log('Request status display unavailable: ' + error.message); }
     var ready = await requestCoordinator.waitForSlot(canRequest);
     if (!ready || !canRequest() || !setAcquisitionWaiting(context, location.href, false)) throw Object.assign(new Error('API request deferred.'), {requestDeferred: true});
-    try { updateCountdownDisplay(); updateAcquisitionStatus(); }
+    try { updateCountdownDisplay(true); }
     catch (error) { log('Request status display unavailable: ' + error.message); }
     var url = new URL('/api/getchatuserlist/', location.origin);
     url.searchParams.set('roomname', context.room);
@@ -213,17 +213,18 @@ export function acceptRoomSnapshot(snapshot, modelName) {
 }
 
 export async function performScanThenReturn(returnToChat) {
-    // A directory must never enter acquisition or mutate the origin retry policy.
-    if (!isBroadcastRoom()) return;
+    // Never start a request on a directory or with the departing room's state.
+    var room = getModelName();
+    if (!isRoomSessionCurrent(room)) return;
     if (typeof returnToChat === 'undefined') returnToChat = true;
     if (checkAbsenceStop()) return;
     if (runtime.isScanning || runtime.isStopped) return;
     var policy = readRequestPolicy();
     if (policy.blocked) { pauseForAccessRestriction(); updateCountdownDisplay(); return; }
-    if (isBrowserOffline()) { markSessionGap(); updateCountdownDisplay(); updateAcquisitionStatus(); return; }
+    if (isBrowserOffline()) { markSessionGap(); updateCountdownDisplay(true); return; }
     var deadline = effectiveRequestDeadline(policy);
     if (deadline > Date.now()) { updateCountdownDisplay(); return; }
-    var context = beginAcquisition(location.href, getModelName(), {...policy, until: deadline}, Date.now(), runtime.isStopped);
+    var context = beginAcquisition(location.href, room, {...policy, until: deadline}, Date.now(), runtime.isStopped);
     if (!context) return;
     var priorState = null;
     var sampleCommitted = false;
@@ -268,7 +269,7 @@ export async function performScanThenReturn(returnToChat) {
         }
         log((sampleCommitted ? 'Accepted sample retained despite an effect failure: ' : 'Error during scan; retaining previous valid data: ') + err.message);
     } finally {
-        if (finishAcquisition(context, location.href)) {
+        if (finishAcquisition(context) && isAcquisitionCurrent(context)) {
             try { resetCountdown(); } catch (error) { log('Countdown refresh unavailable: ' + error.message); }
             try { updateAcquisitionStatus(); } catch (error) { log('Status display unavailable: ' + error.message); }
             if (checkingReturn || (!sampleReceipt && priorAbsence !== runtime.broadcasterAbsence)) saveSession(context.room);

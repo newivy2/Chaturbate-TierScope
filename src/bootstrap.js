@@ -20,6 +20,7 @@ import { parseGetChatUserListResponse, performScanThenReturn } from './scanning.
 import { saveSession } from './session-persistence.js';
 import { checkUrlChange, scheduleInit } from './startup.js';
 import { getModelName, log } from './utils.js';
+import { initializeBackgroundTracking } from './background-tracking-lifecycle.js';
 
 // Initialize defaults and effects in their original order, after modules load.
 
@@ -320,7 +321,13 @@ export function initializeRuntime() {
     initializeConnectionRecovery();
     initializeLiveModelSources();
     window.addEventListener('pagehide', stopLiveModelSources);
-    window.addEventListener('pageshow', function(event) { if (event.persisted) initializeLiveModelSources(); });
+    window.addEventListener('pageshow', function(event) {
+        if (event.persisted) {
+            initializeLiveModelSources();
+            try { initializeBackgroundTracking(); }
+            catch (error) { log('Background tracking could not resume: ' + error.message); }
+        }
+    });
     window.addEventListener('beforeunload', function() {
         stopAthActivity();
         cancelGifExport();

@@ -1,4 +1,5 @@
 import { prepareAthCleanup, applyAthCleanup } from './ath-maintenance.js';
+import { isRoomSessionCurrent } from './acquisition-context.js';
 import { setAllTimeActionStatus } from './high-feedback.js';
 import { cancelHighPulses } from './high-pulses.js';
 import { displayedAllTimeState, displayedHighRoom } from './high-selectors.js';
@@ -42,8 +43,12 @@ export function addFileToAllTimeHighs() {
 }
 
 export function clearAllTimeHighs() {
+    const generation = runtime.initGuard;
+    const current = () => generation === runtime.initGuard && (isPlaybackCurrent(runtime.playback) || isRoomSessionCurrent());
+    if (!current()) return;
     var room = displayedHighRoom();
     if (!room || !confirm('Clear all-time highs for ' + room + '?\n\nSession history and saved files will remain. New accepted samples will start new all-time records.')) return;
+    if (!current() || displayedHighRoom() !== room) return;
     try {
         var prefix = runtime.ALL_TIME_PREFIX + room + ':';
         var keys = GM_listValues().filter(function(key) { return key.indexOf(prefix) === 0; });

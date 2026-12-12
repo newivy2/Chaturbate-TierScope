@@ -68,8 +68,15 @@ export function recordRequestFailure(error) {
     return policy;
 }
 
-export function effectiveRequestDeadline(policy) {
-    return Math.max(requestRetryDeadline(policy, runtime.connectionRecoveryAt), requestCoordinator.deadline());
+export function effectiveRequestDeadline(policy, sharedUntil = requestCoordinator.deadline()) {
+    return Math.max(requestRetryDeadline(policy, runtime.connectionRecoveryAt), sharedUntil);
+}
+
+// Use one consistent snapshot for a single display refresh. Never keep it
+// between ticks or use it to authorize a request.
+export function readRequestStatus() {
+    const policy = readRequestPolicy(), sharedUntil = requestCoordinator.deadline();
+    return {policy, deadline: effectiveRequestDeadline(policy, sharedUntil), message: requestPolicyMessage(policy, sharedUntil)};
 }
 
 export function clearRequestFailures(revision, storageRevision) {
@@ -79,14 +86,14 @@ export function clearRequestFailures(revision, storageRevision) {
     try { GM_deleteValue(runtime.REQUEST_POLICY_KEY); } catch (error) { /* Retrying later is safe. */ }
 }
 
-export function requestPolicyMessage(policy) {
+export function requestPolicyMessage(policy, sharedUntil = requestCoordinator.deadline()) {
     if (policy.blocked) return 'Access denied (' + policy.blocked + ')';
-    var sharedWait = requestCoordinator.deadline() > Date.now();
+    var sharedWait = sharedUntil > Date.now();
     if (!runtime.isAutoRefreshOn && policy.connectionFailures && responseRetryDeadline(policy) <= Date.now() && !sharedWait) return '';
-    var seconds = Math.max(0, Math.ceil((effectiveRequestDeadline(policy) - Date.now()) / 1000));
+    var seconds = Math.max(0, Math.ceil((effectiveRequestDeadline(policy, sharedUntil) - Date.now()) / 1000));
     if (!seconds) return '';
     var connection = !sharedWait && responseRetryDeadline(policy) <= Date.now() && (runtime.connectionRecoveryAt || policy.connectionFailures);
-    return (policy.status === 429 && responseRetryDeadline(policy) > Date.now() ? 'Rate limited · ' : sharedWait && requestCoordinator.deadline() > requestRetryDeadline(policy, runtime.connectionRecoveryAt) ? 'API cooldown · ' : connection ? runtime.connectionRecoveryAt ? 'Reconnecting · ' : 'Connection · ' : 'Retry in ') +
+    return (policy.status === 429 && responseRetryDeadline(policy) > Date.now() ? 'Rate limited · ' : sharedWait && sharedUntil > requestRetryDeadline(policy, runtime.connectionRecoveryAt) ? 'API cooldown · ' : connection ? runtime.connectionRecoveryAt ? 'Reconnecting · ' : 'Connection · ' : 'Retry in ') +
         (seconds >= 60 ? Math.ceil(seconds / 60) + 'm' : seconds + 's');
 }
 

@@ -9,7 +9,8 @@ async function world(options={}){
  const notify=()=>{if(!options.notices)return;noticeDepth++;maxNoticeDepth=Math.max(maxNoticeDepth,noticeDepth);
   try{if(noticeDepth>10)throw Error('Nested storage-notice recursion');for(const changed of [...subscribers])changed();}finally{noticeDepth--;}};
  const prefs=createBackgroundTrackingPreferences({get:(key,fallback)=>data.has(key)?data.get(key):fallback,set:(key,value)=>data.set(key,value),
-  remove:key=>data.delete(key),list:()=>[...data.keys()],now:()=>at,id:()=>String(++sequence),notice:notify});
+  remove:key=>data.delete(key),list:()=>[...data.keys()],now:()=>at,id:()=>String(++sequence),
+  notice:notice=>{options.onPreferenceNotice?.(notice);notify();}});
  const lock=(name,fn)=>{const result=chain.then(async()=>{if(lockHook){const hook=lockHook;lockHook=null;await hook();}return fn();});chain=result.catch(()=>{});return result;};
  function client(owner){
   let ownership=()=>null,timer=0;const timers=new Map();
@@ -50,6 +51,26 @@ test('an immediate start claims without waiting for the next heartbeat and concu
  const source=b.lifecycle.sources().sources.find(source=>source.room==='first_room');
  assert.equal(b.lifecycle.archive(source).session.history.timestamps.length,1);
  w.close();
+});
+
+test('Start announces a room after its first claim, while a follower Stop is announced immediately',async()=>{
+ const notices=[],w=await world({notices:true,onPreferenceNotice:notice=>notices.push(notice.revision)});
+ const a=w.client('a'),b=w.client('b');
+ b.lifecycle.initialize();a.lifecycle.initialize();
+ await Promise.all([a.lifecycle.reconcile(),b.lifecycle.reconcile()]);
+ const gate=w.holdNextLease(),starting=a.lifecycle.start('target_room');
+ await gate.waiting;
+ const revision=w.prefs.read('target_room').revision;
+ assert.deepEqual(notices,[],'the follower must not be invited to contend for the pending claim');
+ gate.release();await starting;
+ assert.deepEqual(notices,[revision]);
+ await b.lifecycle.reconcile();
+ assert.equal(JSON.parse(w.shared.get('tierscope:background-owner:v1:target_room')).owner,'a');
+ b.lifecycle.stop('target_room');
+ assert.deepEqual(notices,[revision,w.prefs.read('target_room').revision]);
+ await a.lifecycle.reconcile();
+ assert.equal(w.shared.has('tierscope:background-owner:v1:target_room'),false);
+ assert.equal(a.lifecycle.states().some(state=>state.active),false);w.close();
 });
 
 test('shutdown keeps opted-in names and recovery, then a surviving tab resumes with a gap and the same session identity',async()=>{
@@ -171,4 +192,50 @@ test('absence confirmed while reconciliation awaits a lease still saves the glob
  gate.release();await pulse;
  assert.equal(w.prefs.read('target_room').active,false,'a simultaneous maintenance pulse must not swallow the absence opt-out');
  assert.equal(w.records.get('target_room').state.stoppedReason,'absence');w.close();
+});
+
+test('separate origins share one private lease, hide room names in Web Locks and retire expired old site leases',async()=>{
+ const {createBackgroundTrackingLeases}=await import('../src/background-tracking-lifecycle.js');
+ const room='private_model',key='tierscope:background-owner:v1:'+room;
+ const gm=new Map(),site=new Map(),lockNames=[];let at=100000;
+ const aSite={get:key=>site.get(key)??null,list:()=>[...site.keys()],remove:key=>site.delete(key)};
+ const leases=(owner,legacy)=>createBackgroundTrackingLeases({owner,now:()=>at,id:()=>owner+'-token',
+  get:key=>gm.get(key)??null,list:()=>[...gm.keys()],set:(key,value)=>gm.set(key,value),remove:key=>gm.delete(key),
+  lock:(name,claim)=>{lockNames.push(name);return claim();},legacy});
+ const a=leases('a',aSite),b=leases('b');
+ site.set(key,JSON.stringify({version:1,room,owner:'old',token:'old',revision:'rev',until:at+1}));
+ site.set('unrelated','preserve');a.cleanup();
+ assert(site.has(key));assert.equal(await a.claim(room,'rev'),null,'respect a current owner on the previous version');
+ at+=2;a.cleanup();assert.deepEqual([...site],[['unrelated','preserve']]);
+ const token=await a.claim(room,'rev');assert(token);assert(a.owns(room,token));
+ assert.equal(await b.claim(room,'rev'),null,'another origin sees the same GM lease without sharing a Web Lock');
+ assert(gm.has(key));assert(!site.has(key));assert(lockNames.every(name=>!name.includes(room)));
+ at+=90001;b.cleanup();assert(!gm.has(key));assert(await b.claim(room,'rev'));
+ assert.equal(a.owns(room,token),false);
+});
+
+test('a page restored while an old lease claim is waiting initializes a fresh heartbeat',async()=>{
+ const w=await world(),a=w.client('a');
+ await a.lifecycle.start('target_room');await a.lifecycle.refresh();
+ const gate=w.holdNextLease(),before=a.lifecycle.reconcile();await gate.waiting;
+ a.lifecycle.shutdown();a.lifecycle.initialize();
+ const after=a.lifecycle.reconcile();gate.release();await Promise.all([before,after]);
+ w.advance(60000);await a.manager.refresh('target_room');
+ assert.equal(w.calls.length,2);assert.equal(a.lifecycle.states()[0].sampleCount,2);
+ w.close();
+});
+
+test('an unreadable, dropped or concurrently replaced lease cannot authorize a new claim',async()=>{
+ const {createBackgroundTrackingLeases}=await import('../src/background-tracking-lifecycle.js');
+ let at=100000,raw=null,reads=0,writes=0;
+ const effects={owner:'a',id:()=>'token',now:()=>at,lock:(name,fn)=>fn(),get:()=>raw,
+   set:(key,value)=>{writes++;raw=value;},remove:()=>{raw=null;}};
+ const leases=createBackgroundTrackingLeases(effects),token=await leases.claim('testroom','choice');
+ assert(token);at++;effects.set=()=>{writes++;};
+ assert.equal(await leases.claim('testroom','choice',token),null,'the previous expiration is not a verified renewal');
+ effects.get=()=>{throw Error('read failed');};
+ assert.equal(leases.owns('testroom',token),false);assert.equal(await leases.claim('testroom','choice'),null);
+ effects.get=()=>++reads===1?null:raw;
+ assert.equal(await leases.claim('testroom','choice'),null);assert.equal(writes,2,'a concurrently claimed room is not overwritten');
+ effects.get=()=>++reads===3?raw:'another owner';leases.release('testroom',token);assert(raw);
 });

@@ -31,7 +31,17 @@ const source=prepareSource(fs.readFileSync(path.join(__dirname,'../tierscope.use
  assert.equal(await page.evaluate(()=>ViewerTracker.__retention.readAllTimeHighs('legacy').highs.red.value),0);
  assert.equal(await page.evaluate(()=>ViewerTracker.__retention.readAllTimeHighs('testroom').highs.roomTotal.value),currentHigh);
  // Both actions remain within the menu on a small viewport.
- for(const width of [1100,420]){await page.setViewportSize({width,height:1100});const action=await page.locator('#btn-clear-inactive-ath').boundingBox(),menu=await page.locator('#panel-options').boundingBox();assert(action.x>=menu.x&&action.x+action.width<=menu.x+menu.width+1);}
+ for(const width of [1100,420]){
+  await page.setViewportSize({width,height:1100});
+  // A resize can reposition the entire panel between separate Playwright
+  // calls. Compare both rectangles from one layout after the resize handler.
+  const {action,menu}=await page.evaluate(async()=>{
+   await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+   const bounds=id=>document.getElementById(id).getBoundingClientRect().toJSON();
+   return {action:bounds('btn-clear-inactive-ath'),menu:bounds('panel-options')};
+  });
+  assert(action.width>0&&action.x>=menu.x&&action.right<=menu.right+1,JSON.stringify({width,action,menu}));
+ }
  assert.deepEqual(errors,[]);console.log('PASS ATH maintenance: legacy grace, room/cleanup menu, no-op/cancel/count/confirm, shared-browser paused-room protection and layout');
  }finally{await browser.close();}
 })().catch(e=>{console.error(e);process.exitCode=1;});

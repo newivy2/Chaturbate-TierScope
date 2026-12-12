@@ -20,7 +20,9 @@ const source=instrument(prepareSource(fs.readFileSync(path.join(__dirname,'../ti
   context.setDefaultTimeout(12000);
   await context.addInitScript(()=>{
    const prefix='test:gm:',handlers=new Map();let nextListener=0,intervalId=0;
-   Date.now=()=>Number(localStorage.getItem('test:now')||Date.UTC(2026,10,16,12));
+   // Jump across heartbeat intervals without freezing the shared request queue.
+   const wallTime=Date.now;
+   Date.now=()=>wallTime()+Number(localStorage.getItem('test:offset')||0);
    window.setInterval=()=>++intervalId;window.clearInterval=()=>{};
    const schedule=window.setTimeout.bind(window);
    window.setTimeout=(callback,ms,...args)=>schedule(ms>=60000?()=>{}:callback,ms,...args);
@@ -51,7 +53,7 @@ const source=instrument(prepareSource(fs.readFileSync(path.join(__dirname,'../ti
    await page.evaluate(()=>ViewerTracker.__backgroundTabs.setup());return page;
   };
   const alpha=await open('host_alpha'),beta=await open('host_beta');let clockPage=beta;
-  const advance=ms=>clockPage.evaluate(ms=>localStorage.setItem('test:now',String(Date.now()+ms)),ms);
+  const advance=ms=>clockPage.evaluate(ms=>localStorage.setItem('test:offset',String(Number(localStorage.getItem('test:offset')||0)+ms)),ms);
   const sources=page=>page.evaluate(()=>ViewerTracker.__backgroundTabs.sources().sources);
   const state=(page,room)=>page.evaluate(room=>ViewerTracker.__backgroundTabs.states().find(state=>state.room===room),room);
   const count=async(page,room,n)=>{
@@ -72,7 +74,7 @@ const source=instrument(prepareSource(fs.readFileSync(path.join(__dirname,'../ti
     const tabs=await Promise.all(context.pages().filter(tab=>!tab.isClosed()).map(tab=>tab.evaluate(()=>({
      url:location.href,now:Date.now(),locks:typeof navigator.locks?.request,
      states:ViewerTracker.__backgroundTabs.states(),sources:ViewerTracker.__backgroundTabs.sources(),
-     leases:Object.fromEntries(Object.entries(localStorage).filter(([key])=>key.startsWith('tierscope:background-owner:v1:'))),
+     leases:Object.fromEntries(GM_listValues().filter(key=>key.startsWith('tierscope:background-owner:v1:')).map(key=>[key,GM_getValue(key)])),
      preferences:Object.fromEntries(GM_listValues().filter(key=>key.startsWith('tierscope:background-tracking:v1:')).map(key=>[key,GM_getValue(key)])),
      recordings:GM_listValues().filter(key=>key.startsWith('tierscope:background-recording:v1:'))
     }))));
@@ -88,6 +90,10 @@ const source=instrument(prepareSource(fs.readFileSync(path.join(__dirname,'../ti
   await tick(beta);await count(beta,'shared_model',1);
   const original=(await sources(alpha)).find(source=>source.room==='shared_model'),initialCalls=calls.length;
   assert.equal(initialCalls,1);
+  assert.deepEqual(await alpha.evaluate(()=>{
+   const key='tierscope:background-owner:v1:shared_model';
+   return [!!GM_getValue(key),localStorage.getItem(key)];
+  }),[true,null],'the lease lives in userscript storage only');
   const owner=calls[0].host==='/host_alpha/'?alpha:beta,survivor=owner===alpha?beta:alpha;
   await tick(survivor);
   assert.equal(calls.length,initialCalls,'a second tab consumes the shared recording instead of scanning the same room');

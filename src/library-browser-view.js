@@ -33,7 +33,9 @@ export function renderLibraryBrowser(parent, entries, filters, selected, actions
     }
     function updateSelection() {
         if (selected.size) selectionTools.open = true;
-        selection.textContent = selected.size + ' selected' + ([...selected].some(id => !matching.some(entry => entry.id === id)) ? ' · includes hidden sessions' : '');
+        const changed = actions.updatedCount(), matchingIds = new Set(matching.map(entry => entry.id));
+        selection.textContent = selected.size + ' selected' + (changed ? ' · ' + changed + ' updated' : '') +
+            ([...selected].some(id => !matchingIds.has(id)) ? ' · includes hidden sessions' : '');
         compare.disabled = selected.size < 2;
         compare.title = 'Select at least two sessions to compare. There is no separate comparison count limit.';
         download.disabled = !selected.size;

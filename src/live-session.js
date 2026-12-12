@@ -234,7 +234,13 @@ export function resetLiveSession(mode) {
 export function startSessionClock(now) {
     if (liveSessionState.isStopped) return false;
     if (liveSessionState.sessionStartedAt === null) liveSessionState.sessionStartedAt = now;
-    if (liveSessionState.isPaused) { liveSessionState.isPaused = false; liveSessionState.trackingStartTime = now - liveSessionState.pausedElapsedTime; }
+    if (liveSessionState.isPaused) {
+        // An already-running scan or the one-off Reset sample can finish
+        // during Pause and consume its break. Never bridge the remaining pause.
+        if (liveSessionState.history.timestamps.length) liveSessionState.pendingHistoryGap = true;
+        liveSessionState.isPaused = false;
+        liveSessionState.trackingStartTime = now - liveSessionState.pausedElapsedTime;
+    }
     else if (!liveSessionState.trackingStartTime) liveSessionState.trackingStartTime = now;
     return true;
 }

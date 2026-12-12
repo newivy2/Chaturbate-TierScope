@@ -75,7 +75,7 @@ export function readSavedSession(key, {metadata = false} = {}) {
             var rank = [record.sampleTime, record.sampleCount, record.timestamp, candidate === key ? 0 : 1, candidate];
             if (!selected || rank.some(function(value, i) {
                 return value > selected.rank[i] && rank.slice(0, i).every(function(v, j) { return v === selected.rank[j]; });
-            })) selected = {record, rank};
+            })) selected = {record, rank, recordKey: candidate};
         } catch (error) {
             warnings.push(candidate + ': ' + error.message);
         }
@@ -87,7 +87,8 @@ export function readSavedSession(key, {metadata = false} = {}) {
         if (previous.indexOf(warning) === -1) log('Saved record skipped and retained: ' + warning);
     });
     runtime.sessionRecordWarnings.set(key, warnings);
-    return metadata ? selected?.record : selected?.record.raw;
+    if (!metadata) return selected?.record.raw;
+    return selected && {...selected.record, recordKey: selected.recordKey};
 }
 
 export function determineStorageSchema(data) {
@@ -227,7 +228,8 @@ export function normalizeStoredSession(data) {
     normalized.sessionHighs = {};
     runtime.STORAGE_HISTORY_SERIES.forEach(function(key) {
         if (data.sessionHighs && data.sessionHighs[key]) {
-            normalized.sessionHighs[key] = Object.assign({}, data.sessionHighs[key]);
+            const {value, time} = data.sessionHighs[key];
+            normalized.sessionHighs[key] = {value, time};
         } else {
             // Legacy highs cannot be recovered beyond retained history. Rebuild
             // both the value and its timestamp from the same actual sample.
@@ -276,7 +278,12 @@ export function inspectStoredSession(model, restore) {
         runtime.sessionStorageStatus.set(key, status);
         if (!restore) return status;
         const parsed = JSON.parse(raw);
-        return {...status, data: normalizeStoredSession(migrateStoredSession(parsed, determineStorageSchema(parsed)))};
+        const data = normalizeStoredSession(migrateStoredSession(parsed, determineStorageSchema(parsed)));
+        // A restored tab can point readers at a validated history without
+        // acquiring write access to the original tab's key.
+        const recordKey = selected.recordKey !== key && selected.roomEpoch === runtime.activeRoomEpoch &&
+            parsed.sessionStartedAt === data.sessionStartedAt ? selected.recordKey : null;
+        return {...status, data, recordKey};
     } catch (e) {
         return protectSessionStorage(key, e.message, producerVersion);
     }
@@ -353,6 +360,7 @@ export function writeSessionRecord(model, recordOrFactory) {
         const written = !hasLegacyViewerNames(saveData) && hasStorageField(saveData, 'schemaVersion') ?
             {key: recordKey, record: savedCandidate(saveData, raw)} : null;
         GM_setValue(recordKey, raw);
+        if (GM_getValue(recordKey, null) !== raw) throw new Error('Could not verify the saved session.');
         tabRecord.savedAt = Date.now();
         runtime.tabRecords.set(key, tabRecord);
         runtime.sessionStorageStatus.set(key, { protected: false, raw: raw, producerVersion: saveData.producerVersion, legacy: false, written });
