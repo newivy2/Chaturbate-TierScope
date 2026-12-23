@@ -1285,6 +1285,9 @@ export function openSessionTools(focusTarget) {
             return;
         } finally {
             content.removeAttribute('aria-busy');
+            // A URL can change and return between the room monitor's polls.
+            // Dispose only this dialog, never a replacement opened since.
+            if (opening && !current() && closeSessionTools === close) close();
         }
         if (!active()) return;
         opening = false;

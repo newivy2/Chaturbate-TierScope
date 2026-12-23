@@ -151,6 +151,21 @@ const source = prepareSource(fs.readFileSync(path.join(__dirname, '../tierscope.
         await page.evaluate(() => { probe.listBlocked = false; });
         await page.click('#tools-retry-loading');
         await ready();
+        await page.click('#tools-close');
+
+        // Even if the URL returns before normal navigation polling, a load
+        // cancelled on the intermediate room must release its dialog.
+        await openHeld();
+        await page.evaluate(async () => {
+            const original = location.href;
+            history.pushState({}, '', '/other_room/');
+            probe.release();
+            await new Promise(requestAnimationFrame);
+            history.replaceState({}, '', original);
+        });
+        assert.equal(await page.locator('#tierscope-session-tools').count(), 0);
+        await page.click('#btn-control-library');
+        await ready();
         assert.deepEqual(errors, []);
         console.log(engine+': progressive Library cancels stale reads, reconciles tab edits, defers folders and releases cached recordings on close');
     } finally { await browser.close(); }

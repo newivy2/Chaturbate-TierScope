@@ -13746,6 +13746,7 @@ underlying system, so should run in the browser, Node, or Plask.
         return;
       } finally {
         content.removeAttribute("aria-busy");
+        if (opening && !current() && closeSessionTools === close) close();
       }
       if (!active()) return;
       opening = false;
