@@ -1,15 +1,16 @@
 import { filterLibraryEntries } from './library-query.js';
 import { recordingFilters, toolButton as button, toolNode as node } from './tools-view-helpers.js';
 
-export function renderLibraryBrowser(parent, entries, filters, selected, actions, disclosures) {
-    const present = new Set(entries.map(entry => entry.id));
-    for (const id of selected) if (!present.has(id)) selected.delete(id);
-    let shown = 50;
+export function renderLibraryBrowser(parent, {entries, byRoom}, filters, selected, actions, disclosures) {
+    if (selected.size) {
+        const present = new Set(entries.map(entry => entry.id));
+        for (const id of selected) if (!present.has(id)) selected.delete(id);
+    }
+    let shown = 50, inputs;
     const book = node(parent, 'details'); book.id = 'tools-sessions-book'; book.open = disclosures.book;
     const bookSummary = node(book, 'summary', 'Sessions Book'); bookSummary.id = 'tools-sessions-book-toggle';
     const search = node(book, 'details'); search.id = 'tools-library-search-menu'; search.open = disclosures.search;
     const searchSummary = node(search, 'summary', 'Search & sort'); searchSummary.id = 'tools-library-search-toggle';
-    const inputs = recordingFilters(search, entries, filters, 'tools-library', () => { shown = 50; actions.room(filters.room); rows(); }, true);
     const selectionTools = node(book, 'details'); selectionTools.id = 'tools-library-selection'; selectionTools.open = selected.size > 0;
     node(selectionTools, 'summary', 'Select sessions for Compare or export');
     node(selectionTools, 'p', 'Compare any number of saved sessions, from one or several models. The newest 30 sessions keep their colors, with history fading progressively; older history forms a faint gray chart background.', 'tools-muted');
@@ -22,12 +23,12 @@ export function renderLibraryBrowser(parent, entries, filters, selected, actions
     download.title = 'Download one library bundle, including titles, notes and favorite models';
     const list = node(book, 'div'); list.id = 'tools-library-list';
     function favoriteButton(parent, room, compact = false) {
-        const active = entries.some(entry => entry.archive.room.toLowerCase() === room && entry.modelFavorite);
+        const model = byRoom.get(room)?.[0], active = !!model?.modelFavorite;
         const control = button(parent, (active ? '★' : '☆') + (compact ? '' : ' Favorite model'), () => actions.favoriteModel(room), 'tools-model-favorite-' + room);
         control.setAttribute('aria-pressed', String(active)); control.setAttribute('aria-label', (active ? 'Unfavorite ' : 'Favorite ') + room);
         control.title = (active ? 'Unfavorite model ' : 'Favorite model ') + room;
         if (active) control.className = 'tools-primary';
-        if (active && !compact && !entries.some(entry => entry.archive.room.toLowerCase() === room && entry.autoKeep)) {
+        if (active && !compact && !model.autoKeep) {
             button(parent, 'Enable automatic keeping…', () => actions.enableAutomatic(room), 'tools-model-enable-' + room);
         }
     }
@@ -77,12 +78,12 @@ export function renderLibraryBrowser(parent, entries, filters, selected, actions
             covered.title = 'Sum of covered intervals in sessions matching the current filters. Gaps and time after the final sample are excluded; overlapping sessions are counted separately.';
             const controls = node(row, 'div', undefined, 'tools-folder-actions');
             favoriteButton(controls, room, true);
-            const ids = actions.modelComparisonIds(room);
+            const count = byRoom.get(room).length;
             const compareModel = button(controls, 'Compare', () => actions.compareModel(room), 'tools-folder-compare-' + room);
-            compareModel.disabled = ids.length < 2;
+            compareModel.disabled = count < 2;
             compareModel.setAttribute('aria-label', 'Compare stored sessions for ' + room);
-            compareModel.title = ids.length < 2 ? 'Keep at least two sessions for this model to compare.' :
-                'Compare the ' + ids.length + ' latest stored sessions for ' + room + ', independently of the search filters. The newest 30 sessions keep their colors, with history fading progressively; older history forms a faint gray background.';
+            compareModel.title = count < 2 ? 'Keep at least two sessions for this model to compare.' :
+                'Compare the ' + count + ' latest stored sessions for ' + room + ', independently of the search filters. The newest 30 sessions keep their colors, with history fading progressively; older history forms a faint gray background.';
         } else for (const entry of visible.slice(0, shown)) {
             const row = node(list, 'article', undefined, 'tools-row'); row.dataset.libraryId = entry.id;
             const title = node(row, 'label'), check = node(title, 'input'); check.type = 'checkbox'; check.checked = selected.has(entry.id);
@@ -106,7 +107,18 @@ export function renderLibraryBrowser(parent, entries, filters, selected, actions
             shown += 50; rows(); (document.getElementById('tools-library-more') || bookSummary).focus();
         }, 'tools-library-more');
     }
-    rows();
+    // Native details toggles work for keyboard, pointer and programmatic
+    // reveals. Keep mounted editors intact on subsequent folds.
+    function showBook() {
+        if (!book.open || !book.isConnected) return;
+        book.removeEventListener('toggle', showBook);
+        inputs = recordingFilters(search, entries, filters, 'tools-library', () => {
+            shown = 50; actions.room(filters.room); rows();
+        }, byRoom.keys());
+        rows();
+    }
+    if (book.open) showBook();
+    else book.addEventListener('toggle', showBook);
 }
 
 // The coordinator supplies draft values and explicit Save/Discard operations.

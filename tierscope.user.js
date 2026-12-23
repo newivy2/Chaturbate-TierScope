@@ -7866,12 +7866,13 @@ underlying system, so should run in the browser, Node, or Plask.
     if (id) button.id = id;
     return button;
   }
-  function recordingFilters(parent, entries, state, prefix, changed, organization = false) {
+  function recordingFilters(parent, entries, state, prefix, changed, modelNames = null) {
+    const organization = modelNames !== null;
     const controls = toolNode(parent, "div", void 0, "tools-filters");
     const modelRow = toolNode(controls, "div", void 0, "tools-model-filters");
     const label = toolNode(modelRow, "label", "Model ", "tools-model-filter"), model = toolNode(label, "select");
     model.id = prefix + "-model";
-    const rooms = [...new Set(entries.map((entry) => entry.archive.room.toLowerCase()))].sort();
+    const rooms = [...modelNames || new Set(entries.map((entry) => entry.archive.room.toLowerCase()))].sort();
     for (const [value, name] of [["", organization ? "All models (folders)" : "All models"], ...organization ? [["*", "All sessions"]] : [], ...rooms.map((room2) => [room2, room2])]) {
       const option = toolNode(model, "option", name);
       option.value = value;
@@ -11007,10 +11008,12 @@ underlying system, so should run in the browser, Node, or Plask.
   }
 
   // src/library-browser-view.js
-  function renderLibraryBrowser(parent, entries, filters, selected, actions, disclosures) {
-    const present = new Set(entries.map((entry) => entry.id));
-    for (const id of selected) if (!present.has(id)) selected.delete(id);
-    let shown = 50;
+  function renderLibraryBrowser(parent, { entries, byRoom }, filters, selected, actions, disclosures) {
+    if (selected.size) {
+      const present = new Set(entries.map((entry) => entry.id));
+      for (const id of selected) if (!present.has(id)) selected.delete(id);
+    }
+    let shown = 50, inputs;
     const book = toolNode(parent, "details");
     book.id = "tools-sessions-book";
     book.open = disclosures.book;
@@ -11021,11 +11024,6 @@ underlying system, so should run in the browser, Node, or Plask.
     search.open = disclosures.search;
     const searchSummary = toolNode(search, "summary", "Search & sort");
     searchSummary.id = "tools-library-search-toggle";
-    const inputs = recordingFilters(search, entries, filters, "tools-library", () => {
-      shown = 50;
-      actions.room(filters.room);
-      rows();
-    }, true);
     const selectionTools = toolNode(book, "details");
     selectionTools.id = "tools-library-selection";
     selectionTools.open = selected.size > 0;
@@ -11048,13 +11046,14 @@ underlying system, so should run in the browser, Node, or Plask.
     const list = toolNode(book, "div");
     list.id = "tools-library-list";
     function favoriteButton(parent2, room2, compact = false) {
-      const active = entries.some((entry) => entry.archive.room.toLowerCase() === room2 && entry.modelFavorite);
+      var _a;
+      const model = (_a = byRoom.get(room2)) == null ? void 0 : _a[0], active = !!(model == null ? void 0 : model.modelFavorite);
       const control = toolButton(parent2, (active ? "★" : "☆") + (compact ? "" : " Favorite model"), () => actions.favoriteModel(room2), "tools-model-favorite-" + room2);
       control.setAttribute("aria-pressed", String(active));
       control.setAttribute("aria-label", (active ? "Unfavorite " : "Favorite ") + room2);
       control.title = (active ? "Unfavorite model " : "Favorite model ") + room2;
       if (active) control.className = "tools-primary";
-      if (active && !compact && !entries.some((entry) => entry.archive.room.toLowerCase() === room2 && entry.autoKeep)) {
+      if (active && !compact && !model.autoKeep) {
         toolButton(parent2, "Enable automatic keeping…", () => actions.enableAutomatic(room2), "tools-model-enable-" + room2);
       }
     }
@@ -11123,11 +11122,11 @@ underlying system, so should run in the browser, Node, or Plask.
         covered.title = "Sum of covered intervals in sessions matching the current filters. Gaps and time after the final sample are excluded; overlapping sessions are counted separately.";
         const controls = toolNode(row, "div", void 0, "tools-folder-actions");
         favoriteButton(controls, room3, true);
-        const ids = actions.modelComparisonIds(room3);
+        const count = byRoom.get(room3).length;
         const compareModel = toolButton(controls, "Compare", () => actions.compareModel(room3), "tools-folder-compare-" + room3);
-        compareModel.disabled = ids.length < 2;
+        compareModel.disabled = count < 2;
         compareModel.setAttribute("aria-label", "Compare stored sessions for " + room3);
-        compareModel.title = ids.length < 2 ? "Keep at least two sessions for this model to compare." : "Compare the " + ids.length + " latest stored sessions for " + room3 + ", independently of the search filters. The newest 30 sessions keep their colors, with history fading progressively; older history forms a faint gray background.";
+        compareModel.title = count < 2 ? "Keep at least two sessions for this model to compare." : "Compare the " + count + " latest stored sessions for " + room3 + ", independently of the search filters. The newest 30 sessions keep their colors, with history fading progressively; older history forms a faint gray background.";
       }
       else for (const entry of visible.slice(0, shown)) {
         const row = toolNode(list, "article", void 0, "tools-row");
@@ -11163,7 +11162,18 @@ underlying system, so should run in the browser, Node, or Plask.
         (document.getElementById("tools-library-more") || bookSummary).focus();
       }, "tools-library-more");
     }
-    rows();
+    function showBook() {
+      if (!book.open || !book.isConnected) return;
+      book.removeEventListener("toggle", showBook);
+      inputs = recordingFilters(search, entries, filters, "tools-library", () => {
+        shown = 50;
+        actions.room(filters.room);
+        rows();
+      }, byRoom.keys());
+      rows();
+    }
+    if (book.open) showBook();
+    else book.addEventListener("toggle", showBook);
   }
   function renderRecordingNotes(parent, entry, actions, missing = false) {
     const label = toolNode(parent, "label", "Session notes "), note = toolNode(label, "textarea");
@@ -12115,6 +12125,7 @@ underlying system, so should run in the browser, Node, or Plask.
       input.click();
     }
     function readLibrary() {
+      var _a;
       const previous = library == null ? void 0 : library.entries;
       library = libraryReader2.read();
       options = [];
@@ -12135,10 +12146,14 @@ underlying system, so should run in the browser, Node, or Plask.
         library.favoriteModels = /* @__PURE__ */ new Set();
         library.favoriteError = "Model favorites could not be read. Refresh to retry; sessions remain available.";
       }
-      library.entries = library.entries.map((entry) => {
-        var _a;
-        return __spreadProps(__spreadValues({}, entry), { modelFavorite: library.favoriteModels.has(entry.archive.room.toLowerCase()), autoKeep: ((_a = library.automaticModels) == null ? void 0 : _a.has(entry.archive.room.toLowerCase())) || false });
-      });
+      library.byRoom = /* @__PURE__ */ new Map();
+      for (const entry of library.entries) {
+        const room2 = entry.archive.room.toLowerCase();
+        entry.modelFavorite = library.favoriteModels.has(room2);
+        entry.autoKeep = ((_a = library.automaticModels) == null ? void 0 : _a.has(room2)) || false;
+        if (!library.byRoom.has(room2)) library.byRoom.set(room2, []);
+        library.byRoom.get(room2).push(entry);
+      }
       let snapshots;
       const aliases = choices.reconcile(library.entries, (id, incoming) => {
         if (!snapshots) {
@@ -12400,6 +12415,7 @@ underlying system, so should run in the browser, Node, or Plask.
       tell(pending ? "Favorite saved; Library save pending. " + pending : state.autoKeep ? "Favorite saved. Automatic keeping is on for " + room2 + "." : "Favorite removed. Kept sessions remain in Library.", !!pending);
     }
     function refreshCards() {
+      var _a, _b;
       for (const replay of [false, true]) {
         const suffix = replay ? "-replay" : "", card = dialog.querySelector("#tools-current-card" + suffix);
         if (!card) continue;
@@ -12435,21 +12451,23 @@ underlying system, so should run in the browser, Node, or Plask.
           automatic.parentElement.title = preference.error || (preference.autoKeep ? "Automatic keeping is on for this favorite. Remove the star to turn it off; kept sessions stay in Library." : "Favorite this model and confirm to automatically keep their live sessions.");
           automatic.parentElement.querySelector("[data-auto-lock]").hidden = !preference.autoKeep;
         }
+        const recordings = (library == null ? void 0 : library.byRoom.get(room2.toLowerCase())) || [];
         const compare = card.querySelector("#tools-compare-previous");
         if (compare) {
-          const previous = available ? previousModelSessionIds((library == null ? void 0 : library.entries) || [], { room: room2, session: {
-            sessionStartedAt: runtime.sessionStartedAt,
-            history: { timestamps: history.timestamps }
-          } }) : [];
-          compare.disabled = !available || !previous.length;
-          compare.title = !available ? "Record a sample first." : previous.length ? "Compare this live snapshot with " + previous.length + " earlier saved session(s) for " + room2 + "." : "Keep an earlier session for this model to compare with.";
+          const start = (_a = runtime.sessionStartedAt) != null ? _a : history.timestamps[0];
+          let previous = 0;
+          if (available) for (const { archive: { session } } of recordings) {
+            if (((_b = session.sessionStartedAt) != null ? _b : session.history.timestamps[0]) < start) previous++;
+          }
+          compare.disabled = !available || !previous;
+          compare.title = !available ? "Record a sample first." : previous ? "Compare this live snapshot with " + previous + " earlier saved session(s) for " + room2 + "." : "Keep an earlier session for this model to compare with.";
         }
         const retry = card.querySelector("[data-card-retry]");
         retry.hidden = replay || !status.error;
         const historyButton = card.querySelector("[data-card-history]");
         historyButton.disabled = room2 === "unknown";
         historyButton.parentElement.hidden = room2 === "unknown";
-        const count = (library == null ? void 0 : library.entries.filter((entry) => entry.archive.room.toLowerCase() === room2.toLowerCase()).length) || 0;
+        const count = recordings.length;
         historyButton.textContent = "History · " + count;
         historyButton.title = count + " saved sessions for " + room2;
       }
@@ -12781,13 +12799,12 @@ underlying system, so should run in the browser, Node, or Plask.
       });
       if (state.favoriteError) node(content, "p", state.favoriteError, "tools-muted");
       libraryFilters.room = libraryRoom || "";
-      if (libraryRoom && libraryRoom !== "*" && !state.entries.some((entry) => entry.archive.room.toLowerCase() === libraryRoom)) libraryFilters.room = libraryRoom = "";
+      if (libraryRoom && libraryRoom !== "*" && !state.byRoom.has(libraryRoom)) libraryFilters.room = libraryRoom = "";
       const callbacks = __spreadProps(__spreadValues({
         cardSummary: (entries) => modelCardReader.read(entries),
-        modelComparisonIds: (room2) => latestModelSessionIds(state.entries, room2),
         compareModel: (room2) => {
           var _a;
-          const ids = latestModelSessionIds(state.entries, room2);
+          const ids = latestModelSessionIds(state.byRoom.get(room2) || [], room2);
           if (ids.length < 2) return;
           comparePicker.select(ids);
           Object.assign(comparePicker.filters, { room: room2, query: "", from: "", to: "" });
@@ -12849,7 +12866,7 @@ underlying system, so should run in the browser, Node, or Plask.
           }
         }
       });
-      renderLibraryBrowser(content, state.entries, libraryFilters, librarySelection, Object.fromEntries(Object.entries(callbacks).map(([key, fn]) => [key, action(fn)])), libraryDisclosures);
+      renderLibraryBrowser(content, state, libraryFilters, librarySelection, Object.fromEntries(Object.entries(callbacks).map(([key, fn]) => [key, action(fn)])), libraryDisclosures);
       if (state.damaged.length) {
         node(content, "p", state.damaged.length + " unreadable library record(s) were retained.", "tools-muted");
         if (state.unavailable.length) node(content, "p", "Some records could not be read. The displayed storage size excludes them; saving new sessions waits until they can be read.", "tools-muted");

@@ -29,7 +29,7 @@ const file=(name,data)=>({name,mimeType:'application/json',buffer:Buffer.from(JS
   const before=await page.evaluate(()=>ViewerTracker.__tools.state()),panelBounds=await page.locator('#tracker-container').boundingBox();
   await page.locator('#btn-control-library').focus();await page.keyboard.press('Enter');await page.locator('#tierscope-session-tools').waitFor({state:'visible'});
   for(const tab of ['library','summary','compare','backup'])assert(await page.locator('[data-tools-tab="'+tab+'"]').isVisible(),'Library opens all Session tools tabs');
-  assert.match(await page.locator('#tools-library-list').textContent(),/Model folders/);
+  assert.equal(await page.locator('#tools-library-list').textContent(),'','closed Book has no rendered folder list');
   assert.equal(await page.locator('#panel-options').isVisible(),false,'direct Library needs no header menu');
   await page.keyboard.press('Escape');assert.equal(await page.evaluate(()=>document.activeElement.id),'btn-control-library');
   assert.deepEqual(await page.locator('#tracker-container').boundingBox(),panelBounds);
@@ -113,8 +113,10 @@ const file=(name,data)=>({name,mimeType:'application/json',buffer:Buffer.from(JS
   await page.evaluate(()=>{window.GM_setValue=window.realSet;ViewerTracker.__tools.save();});assert.notEqual(await page.locator('#mini-freshness').textContent(),'Session not saved');
   await page.reload();await page.addScriptTag({content:instrument(source)});await page.evaluate(()=>ViewerTracker.__tools.init());
   assert.equal(await page.locator('#tracker-container').getAttribute('data-theme'),'bright');await openTools();
-  assert.equal(await page.locator('.tools-folder').count(),2,'recordings are organized by model on opening');
-  await openLibraryBook(page);await page.locator('#tools-folder-testroom').focus();await page.keyboard.press('Enter');assert.equal(await page.locator('.tools-row').count(),1);
+  assert.equal(await page.locator('.tools-folder').count(),0,'closed Book defers folder creation');
+  await openLibraryBook(page);assert.equal(await page.locator('.tools-folder').count(),2,'recordings are organized by model on expansion');
+  assert.match(await page.locator('#tools-library-list').textContent(),/Model folders/);
+  await page.locator('#tools-folder-testroom').focus();await page.keyboard.press('Enter');assert.equal(await page.locator('.tools-row').count(),1);
   assert.match(await page.locator('#tools-library-list').textContent(),/Folder: testroom/);
   await nav('compare').click();
   assert.equal(await page.locator('#tools-metric [aria-checked=true]').getAttribute('data-metric'),'room');

@@ -177,7 +177,16 @@ export function openSessionTools(focusTarget) {
             library.favoriteModels = models.favorites; library.automaticModels = models.automatic;
             library.favoriteError = migrationError || (models.errors.length ? 'Some model favorites could not be read. Refresh to retry; sessions remain available.' : '');
         } catch (error) { library.favoriteModels = new Set(); library.favoriteError = 'Model favorites could not be read. Refresh to retry; sessions remain available.'; }
-        library.entries = library.entries.map(entry => ({...entry, modelFavorite: library.favoriteModels.has(entry.archive.room.toLowerCase()), autoKeep: library.automaticModels?.has(entry.archive.room.toLowerCase()) || false}));
+        // Use the complete, deduplicated snapshot for shortcuts and counts.
+        // Search filters affect folder summaries, never the Compare action.
+        library.byRoom = new Map();
+        for (const entry of library.entries) {
+            const room = entry.archive.room.toLowerCase();
+            entry.modelFavorite = library.favoriteModels.has(room);
+            entry.autoKeep = library.automaticModels?.has(room) || false;
+            if (!library.byRoom.has(room)) library.byRoom.set(room, []);
+            library.byRoom.get(room).push(entry);
+        }
         // Existing snapshots can expose conflicting samples after concurrent
         // updates. Check only changed IDs and never keep a second Library.
         let snapshots;
@@ -438,19 +447,23 @@ export function openSessionTools(focusTarget) {
                     'Favorite this model and confirm to automatically keep their live sessions.');
                 automatic.parentElement.querySelector('[data-auto-lock]').hidden = !preference.autoKeep;
             }
+            const recordings = library?.byRoom.get(room.toLowerCase()) || [];
             const compare = card.querySelector('#tools-compare-previous');
             if (compare) {
-                const previous = available ? previousModelSessionIds(library?.entries || [], {room, session: {
-                    sessionStartedAt: runtime.sessionStartedAt, history: {timestamps: history.timestamps}}}) : [];
-                compare.disabled = !available || !previous.length;
-                compare.title = !available ? 'Record a sample first.' : previous.length ?
-                    'Compare this live snapshot with ' + previous.length + ' earlier saved session(s) for ' + room + '.' :
+                const start = runtime.sessionStartedAt ?? history.timestamps[0];
+                let previous = 0;
+                if (available) for (const {archive: {session}} of recordings) {
+                    if ((session.sessionStartedAt ?? session.history.timestamps[0]) < start) previous++;
+                }
+                compare.disabled = !available || !previous;
+                compare.title = !available ? 'Record a sample first.' : previous ?
+                    'Compare this live snapshot with ' + previous + ' earlier saved session(s) for ' + room + '.' :
                     'Keep an earlier session for this model to compare with.';
             }
             const retry = card.querySelector('[data-card-retry]'); retry.hidden = replay || !status.error;
             const historyButton = card.querySelector('[data-card-history]');
             historyButton.disabled = room === 'unknown'; historyButton.parentElement.hidden = room === 'unknown';
-            const count = library?.entries.filter(entry => entry.archive.room.toLowerCase() === room.toLowerCase()).length || 0;
+            const count = recordings.length;
             historyButton.textContent = 'History · ' + count;
             historyButton.title = count + ' saved sessions for ' + room;
         }
@@ -673,12 +686,11 @@ export function openSessionTools(focusTarget) {
         });
         if (state.favoriteError) node(content, 'p', state.favoriteError, 'tools-muted');
         libraryFilters.room = libraryRoom || '';
-        if (libraryRoom && libraryRoom !== '*' && !state.entries.some(entry => entry.archive.room.toLowerCase() === libraryRoom)) libraryFilters.room = libraryRoom = '';
+        if (libraryRoom && libraryRoom !== '*' && !state.byRoom.has(libraryRoom)) libraryFilters.room = libraryRoom = '';
         const callbacks = {
             cardSummary: entries => modelCardReader.read(entries),
-            modelComparisonIds: room => latestModelSessionIds(state.entries, room),
             compareModel: room => {
-                const ids = latestModelSessionIds(state.entries, room);
+                const ids = latestModelSessionIds(state.byRoom.get(room) || [], room);
                 if (ids.length < 2) return;
                 comparePicker.select(ids);
                 Object.assign(comparePicker.filters, {room, query: '', from: '', to: ''});
@@ -709,7 +721,7 @@ export function openSessionTools(focusTarget) {
             rename: entry => { const title = window.prompt('Session title (up to 80 characters):', entry.title); if (title !== null) { renameLibrarySession(entry.id, title); render('library'); } },
             delete: entry => { if (confirm('Delete this library session: ' + (entry.title || entry.archive.room) + '?\n\nLive tracking, ATH and downloaded files are unchanged.')) { removeLibrarySession(entry.id); render('library'); tell('Library session deleted.'); } }
         };
-        renderLibraryBrowser(content, state.entries, libraryFilters, librarySelection, Object.fromEntries(Object.entries(callbacks).map(([key, fn]) => [key, action(fn)])), libraryDisclosures);
+        renderLibraryBrowser(content, state, libraryFilters, librarySelection, Object.fromEntries(Object.entries(callbacks).map(([key, fn]) => [key, action(fn)])), libraryDisclosures);
         if (state.damaged.length) {
             node(content, 'p', state.damaged.length + ' unreadable library record(s) were retained.', 'tools-muted');
             if (state.unavailable.length) node(content, 'p', 'Some records could not be read. The displayed storage size excludes them; saving new sessions waits until they can be read.', 'tools-muted');

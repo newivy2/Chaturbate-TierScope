@@ -46,6 +46,7 @@ const source=prepareSource(fs.readFileSync(path.join(__dirname,'../tierscope.use
  for(const id of ['tools-current-card','tools-library-storage','tools-open-session','tools-import-session','tools-refresh-library'])assert(await page.locator('#'+id).isVisible());
  const foldedState=await page.evaluate(()=>({live:ViewerTracker.__models.state(),stored:Object.entries(localStorage)}));
  await page.locator('#tools-sessions-book-toggle').focus();await page.keyboard.press('Enter');
+ await page.locator('#tools-folder-saved_model_1').waitFor();
  assert(await page.locator('#tools-folder-saved_model_1').isVisible());assert(await page.locator('#tools-library-search').isHidden());
  assert.match(await page.locator('#tools-folder-saved_model_1').textContent(),/1 session · First .+ · Latest .+Total covered time 00:01:00/);
  assert.equal(await page.locator('#tools-folder-saved_model_1').getAttribute('aria-label'),'Open sessions for saved_model_1');
