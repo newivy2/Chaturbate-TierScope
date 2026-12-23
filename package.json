@@ -1,6 +1,6 @@
 {
   "name": "tierscope-regression-tests",
-  "version": "3.35.0",
+  "version": "3.36.0-beta.1",
   "private": true,
   "scripts": {
     "build": "node scripts/build.mjs",
@@ -12,7 +12,8 @@
     "test:performance": "node tests/benchmark.cjs",
     "test:scan-performance": "node tests/scan-benchmark.cjs",
     "typecheck": "tsc -p tsconfig.analysis.json",
-    "test:library-performance": "node tests/library-benchmark.cjs"
+    "test:library-performance": "node tests/library-benchmark.cjs",
+    "test:library-opening": "node tests/library-opening-benchmark.cjs"
   },
   "devDependencies": {
     "acorn": "8.18.0",

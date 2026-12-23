@@ -92,6 +92,7 @@ export function openSessionTools(focusTarget) {
     document.body.appendChild(dialog);
     let currentArchive = null, liveComparisonArchive = null, library = null, tab = 'library', fileRequest = 0, chartObserver = null;
     const libraryReader = createLibraryReader();
+    let opening = true, requestedTab = 'library';
     const modelHistoryReader = createModelHistoryReader();
     const modelCardReader = createModelCardReader();
     let historyLimit = Infinity, historySelected = '', compareAxis = 'elapsed';
@@ -1133,7 +1134,14 @@ export function openSessionTools(focusTarget) {
             }, 'tools-backup-restore');
         }
     }
+    function markTab(next) {
+        const active = next === 'history' || next === 'drafts' ? 'library' : next;
+        dialog.querySelectorAll('[data-tools-tab]').forEach(button => button.setAttribute('aria-pressed', String(button.dataset.toolsTab === active)));
+    }
     function render(next, revealSessions = false) {
+        // Let a user choose a destination during loading without starting
+        // another read or letting the initial view overwrite that choice.
+        if (opening) { requestedTab = next; markTab(next); return; }
         if (recentView) { recentView.dispose(); recentView = null; }
         if (liveModelsView) { liveModelsView.dispose(); liveModelsView = null; }
         refreshCapacity = null; historyView = null; followControls = null;
@@ -1153,7 +1161,7 @@ export function openSessionTools(focusTarget) {
         if (chartDispose) { chartDispose(); chartDispose = null; }
         if (chartObserver) { chartObserver.disconnect(); chartObserver = null; }
         content.replaceChildren(); message.textContent = '';
-        dialog.querySelectorAll('[data-tools-tab]').forEach(button => button.setAttribute('aria-pressed', String(button.dataset.toolsTab === (tab === 'history' || tab === 'drafts' ? 'library' : tab))));
+        markTab(tab);
         try {
             if (tab === 'library') renderLibrary(); else if (tab === 'drafts') renderDrafts(); else if (tab === 'history') renderHistory(); else if (tab === 'backup') renderBackup(); else renderAnalysis(tab === 'compare');
             if ((tab === 'summary' || tab === 'compare' || tab === 'history') && analysisPreferenceError) tell(analysisPreferenceError, true);
@@ -1170,6 +1178,7 @@ export function openSessionTools(focusTarget) {
         }
     }
     function close() {
+        opening = false;
         if (detachComparisonDismissals) {detachComparisonDismissals(); detachComparisonDismissals = null;}
         if (detachBackgroundStatus) {detachBackgroundStatus(); detachBackgroundStatus = null;}
         if (compactView) {compactView.dispose(); compactView = null;}
@@ -1198,7 +1207,10 @@ export function openSessionTools(focusTarget) {
         if (event.key === 'Escape' && !event.defaultPrevented) { event.preventDefault(); close(); }
     }
     closeSessionTools = close;
-    refreshSessionTools = reload => { if (reload && tab === 'library') render('library'); else refreshCurrent(); };
+    refreshSessionTools = reload => {
+        if (opening) return;
+        if (reload && tab === 'library') render('library'); else refreshCurrent();
+    };
     document.addEventListener('keydown', escape);
     dialog.querySelector('#btn-cancel-gif').onclick = cancelGifExport;
     for (const id of ['btn-control-library', 'btn-playback-library']) {
@@ -1239,5 +1251,30 @@ export function openSessionTools(focusTarget) {
         if (liveModelsView) liveModelsView.refresh();
     });
     detachComparisonDismissals = subscribeComparisonDismissals(() => {if (current()) refreshBackgroundControls();});
-    render('library'); dialog.querySelector('#tools-close').focus();
+    async function loadRecordings() {
+        const active = () => opening && current();
+        markTab(requestedTab);
+        content.setAttribute('aria-busy', 'true');
+        tell('Loading saved sessions…');
+        const progress = node(content, 'progress');
+        progress.setAttribute('aria-label', 'Loading saved sessions');
+        try {
+            await libraryReader.prepareOpening(active, (done, total) => {
+                progress.max = total; progress.value = done;
+            });
+        } catch (error) {
+            if (!active()) return;
+            libraryReader.clear(); content.replaceChildren();
+            tell('Unable to load saved sessions. ' + error.message, true);
+            button(content, 'Retry', () => { content.replaceChildren(); loadRecordings(); }, 'tools-retry-loading');
+            return;
+        } finally {
+            content.removeAttribute('aria-busy');
+        }
+        if (!active()) return;
+        opening = false;
+        render(requestedTab);
+    }
+    dialog.querySelector('#tools-close').focus();
+    void loadRecordings();
 }

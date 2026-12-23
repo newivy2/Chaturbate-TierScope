@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         TierScope - Chaturbate Viewers Visualizer
 // @namespace    http://tampermonkey.net/
-// @version      3.35.0
+// @version      3.36.0-beta.1
 // @description  TierScope - Viewer visualizer with trend tracking, reports, and GIF export
 // @author       newivy
 // @match        https://chaturbate.com/*
@@ -3365,7 +3365,16 @@ underlying system, so should run in the browser, Node, or Plask.
   }
   function createLibraryReader() {
     const cache = /* @__PURE__ */ new Map();
-    let recent = /* @__PURE__ */ new Map();
+    let recent = /* @__PURE__ */ new Map(), opening = null;
+    function prepareOpening(current, progress) {
+      const records = /* @__PURE__ */ new Map();
+      opening = records;
+      return prepareLibraryRecords(cache, () => opening === records && current(), { records, progress });
+    }
+    function read(prepared = opening) {
+      opening = null;
+      return readSessionLibrary(cache, prepared);
+    }
     function readRecent(at, windowMs) {
       const next = /* @__PURE__ */ new Map(), eligible = /* @__PURE__ */ new Set(), cutoff = Math.max(0, at - windowMs);
       let errors = 0, retained = 0;
@@ -3422,10 +3431,13 @@ underlying system, so should run in the browser, Node, or Plask.
       return { entries, errors, retained };
     }
     return {
-      read: (prepared) => readSessionLibrary(cache, prepared),
+      read,
+      prepareOpening,
       prepare: (current) => prepareLibraryRecords(cache, current),
       readRecent,
       clear() {
+        opening == null ? void 0 : opening.clear();
+        opening = null;
         cache.clear();
         recent.clear();
       }
@@ -3469,16 +3481,25 @@ underlying system, so should run in the browser, Node, or Plask.
     var _a, _b;
     return (_b = (_a = window.performance) == null ? void 0 : _a.now()) != null ? _b : Date.now();
   };
-  async function prepareLibraryRecords(cache, current) {
+  function yieldLibraryView() {
     var _a;
-    await libraryTask();
-    const prepared = /* @__PURE__ */ new Map();
+    return ((_a = window.scheduler) == null ? void 0 : _a.yield) ? window.scheduler.yield() : libraryTask();
+  }
+  async function prepareLibraryRecords(cache, current, opening = null) {
+    var _a;
+    if (!opening) await libraryTask();
+    const prepared = (opening == null ? void 0 : opening.records) || /* @__PURE__ */ new Map();
     if (!current()) return prepared;
     const keys = GM_listValues().filter((key) => key.startsWith(LIBRARY_PREFIX));
-    const { maxSessions, maxMegabytes } = readLibraryLimits();
+    const { maxSessions, maxMegabytes } = opening ? LIBRARY_LIMIT_RANGES : readLibraryLimits();
+    if (opening && keys.length > 64) {
+      opening.progress(0, keys.length);
+      await yieldLibraryView();
+      if (!current()) return prepared;
+    }
     let remainingBytes = maxMegabytes * LIBRARY_MEGABYTE;
     let until = libraryClock() + 8;
-    for (const key of keys) {
+    for (const [index, key] of keys.entries()) {
       if (cache.has(key)) continue;
       let raw;
       try {
@@ -3489,10 +3510,14 @@ underlying system, so should run in the browser, Node, or Plask.
         const record = readLibraryRecord(key, raw);
         remainingBytes -= (_a = record.bytes) != null ? _a : 0;
         if (remainingBytes < 0 || prepared.size >= maxSessions) break;
+        if (opening && record.data) freezeLibraryRecord(record.data);
         prepared.set(key, record);
       }
-      if (libraryClock() >= until) {
-        await libraryTask();
+      if (libraryClock() >= until || opening && (index + 1) % 100 === 0) {
+        if (opening) {
+          opening.progress(index + 1, keys.length);
+          await yieldLibraryView();
+        } else await libraryTask();
         if (!current()) return prepared;
         until = libraryClock() + 8;
       }
@@ -8905,6 +8930,7 @@ underlying system, so should run in the browser, Node, or Plask.
 #tierscope-session-tools nav button{flex:1;padding:5px 2px;font-size:.95em;background:transparent;border-color:transparent;border-bottom:2px solid transparent;border-radius:3px 3px 0 0}
 #tierscope-session-tools nav button[aria-pressed=true]{color:var(--panel-accent);background:#ff69b412;border-bottom-color:#ff69b4}
 #tools-content{padding:10px 12px 14px;overflow:auto;min-height:0;flex:1;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:#ff69b470 transparent}
+#tools-content > progress{width:100%;accent-color:var(--panel-accent)}
 #tools-message:not(:empty){padding:7px 12px;border-bottom:1px solid var(--panel-divider);font-size:.95em;white-space:pre-line;overflow-wrap:anywhere;flex-shrink:0}
 #tierscope-session-tools .tools-actions{display:flex;gap:5px;flex-wrap:wrap;align-items:center;margin:8px 0}
 #tierscope-session-tools .tools-background-form input{flex:1 1 100px;width:100px}
@@ -11974,6 +12000,7 @@ underlying system, so should run in the browser, Node, or Plask.
     document.body.appendChild(dialog);
     let currentArchive = null, liveComparisonArchive = null, library = null, tab = "library", fileRequest = 0, chartObserver = null;
     const libraryReader2 = createLibraryReader();
+    let opening = true, requestedTab = "library";
     const modelHistoryReader = createModelHistoryReader();
     const modelCardReader = createModelCardReader();
     let historyLimit = Infinity, historySelected = "", compareAxis = "elapsed";
@@ -13474,8 +13501,17 @@ underlying system, so should run in the browser, Node, or Plask.
         }, "tools-backup-restore");
       }
     }
+    function markTab(next) {
+      const active = next === "history" || next === "drafts" ? "library" : next;
+      dialog.querySelectorAll("[data-tools-tab]").forEach((button2) => button2.setAttribute("aria-pressed", String(button2.dataset.toolsTab === active)));
+    }
     function render(next, revealSessions = false) {
       var _a;
+      if (opening) {
+        requestedTab = next;
+        markTab(next);
+        return;
+      }
       if (recentView) {
         recentView.dispose();
         recentView = null;
@@ -13514,7 +13550,7 @@ underlying system, so should run in the browser, Node, or Plask.
       }
       content.replaceChildren();
       message.textContent = "";
-      dialog.querySelectorAll("[data-tools-tab]").forEach((button2) => button2.setAttribute("aria-pressed", String(button2.dataset.toolsTab === (tab === "history" || tab === "drafts" ? "library" : tab))));
+      markTab(tab);
       try {
         if (tab === "library") renderLibrary();
         else if (tab === "drafts") renderDrafts();
@@ -13535,6 +13571,7 @@ underlying system, so should run in the browser, Node, or Plask.
       }
     }
     function close() {
+      opening = false;
       if (detachComparisonDismissals) {
         detachComparisonDismissals();
         detachComparisonDismissals = null;
@@ -13606,6 +13643,7 @@ underlying system, so should run in the browser, Node, or Plask.
     }
     closeSessionTools = close;
     refreshSessionTools = (reload) => {
+      if (opening) return;
       if (reload && tab === "library") render("library");
       else refreshCurrent();
     };
@@ -13670,8 +13708,37 @@ underlying system, so should run in the browser, Node, or Plask.
     detachComparisonDismissals = subscribeComparisonDismissals(() => {
       if (current()) refreshBackgroundControls();
     });
-    render("library");
+    async function loadRecordings() {
+      const active = () => opening && current();
+      markTab(requestedTab);
+      content.setAttribute("aria-busy", "true");
+      tell("Loading saved sessions…");
+      const progress = node(content, "progress");
+      progress.setAttribute("aria-label", "Loading saved sessions");
+      try {
+        await libraryReader2.prepareOpening(active, (done, total) => {
+          progress.max = total;
+          progress.value = done;
+        });
+      } catch (error) {
+        if (!active()) return;
+        libraryReader2.clear();
+        content.replaceChildren();
+        tell("Unable to load saved sessions. " + error.message, true);
+        button(content, "Retry", () => {
+          content.replaceChildren();
+          loadRecordings();
+        }, "tools-retry-loading");
+        return;
+      } finally {
+        content.removeAttribute("aria-busy");
+      }
+      if (!active()) return;
+      opening = false;
+      render(requestedTab);
+    }
     dialog.querySelector("#tools-close").focus();
+    void loadRecordings();
   }
 
   // src/files.js
@@ -15339,7 +15406,7 @@ underlying system, so should run in the browser, Node, or Plask.
 
   // src/bootstrap.js
   function initializeRuntime() {
-    runtime.TIERSCOPE_VERSION = "3.35.0";
+    runtime.TIERSCOPE_VERSION = "3.36.0-beta.1";
     runtime.API_TIMEOUT_MS = 1e4;
     runtime.DEFAULT_API_INTERVAL_SECONDS = 60;
     runtime.DOM_FALLBACK_INTERVAL_SECONDS = 60;

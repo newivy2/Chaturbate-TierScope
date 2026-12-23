@@ -60,6 +60,8 @@ __scanBenchmark: {
   }
   if(view==='saved')setModelFavorite(getModelName(),true,true); // Follow live requires explicit automatic-keeping consent.
   document.getElementById('btn-control-library').click();
+ },
+ openComparison(view) {
   if(view==='saved')document.getElementById('tools-compare-previous').click();
   else{
    document.querySelector('[data-tools-tab=compare]').click();document.getElementById('tools-compare-'+(view==='live'?'live':'recent')).click();
@@ -119,6 +121,10 @@ const median = values => [...values].sort((a, b) => a - b)[Math.floor(values.len
             const cdp = await page.context().newCDPSession(page);
             if (throttle > 1) await cdp.send('Emulation.setCPUThrottlingRate', {rate:throttle});
             await page.evaluate(([samples,siblings,view,count])=>ViewerTracker.__scanBenchmark.setup(samples,siblings,view,count), [samples,siblings,view,comparisonCount]);
+            if (view !== 'closed') {
+                await page.waitForSelector('#tools-library-usage', {state:'attached'});
+                await page.evaluate(view=>ViewerTracker.__scanBenchmark.openComparison(view), view);
+            }
             const warmup=await page.evaluate(()=>ViewerTracker.__scanBenchmark.scan());
             await page.evaluate(measured=>ViewerTracker.__scanBenchmark.settleKeeping(measured),warmup); await page.waitForTimeout(100);
             const before = await cdp.send('Runtime.getHeapUsage'), measurements = [];
