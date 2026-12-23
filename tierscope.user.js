@@ -2970,7 +2970,7 @@ underlying system, so should run in the browser, Node, or Plask.
     }
     return data;
   }
-  function validateStoredSession(data) {
+  function validateStoredSession(data, { sessionFile = false } = {}) {
     function requireField(condition, field) {
       if (!condition) throw new Error("Invalid saved-session field: " + field);
     }
@@ -2986,9 +2986,25 @@ underlying system, so should run in the browser, Node, or Plask.
     requireField(Array.isArray(data.history.timestamps), "history.timestamps");
     requireField(data.history.timestamps.length <= runtime.MAX_HISTORY_LENGTH, "history length");
     requireField(data.history.timestamps.every(isStorageTimestamp), "history.timestamps");
+    const checkHighs = sessionFile || hasStorageField(data, "sessionHighs");
+    if (checkHighs) requireField(isStorageObject(data.sessionHighs), "sessionHighs");
     runtime.STORAGE_HISTORY_SERIES.forEach(function(field) {
-      var series = data.history[field];
-      requireField(Array.isArray(series) && series.length === data.history.timestamps.length && series.every(isStorageNumber), "history." + field);
+      const series = data.history[field], name = "history." + field;
+      requireField(Array.isArray(series) && series.length === data.history.timestamps.length, name);
+      let peak = 0;
+      for (let i = 0; i < series.length; i++) {
+        const value = series[i];
+        requireField(isStorageNumber(value), name);
+        if (sessionFile && !Number.isSafeInteger(value)) throw new Error("Session counts must be whole numbers.");
+        if (value > peak) peak = value;
+      }
+      if (checkHighs) {
+        const high = data.sessionHighs[field];
+        requireField(isStorageObject(high) && isStorageNumber(high.value) && (high.time === null || isStorageTimestamp(high.time)), "sessionHighs." + field);
+        requireField(high.value >= peak, "sessionHighs." + field + " below retained history");
+        requireField(high.value === 0 || high.time !== null, "sessionHighs." + field + ".time");
+        if (sessionFile && !Number.isSafeInteger(high.value)) throw new Error("Session counts must be whole numbers.");
+      }
     });
     if (hasStorageField(data.history, "breaks")) {
       requireField(Array.isArray(data.history.breaks) && data.history.breaks.length === data.history.timestamps.length && data.history.breaks.every(function(value) {
@@ -3014,15 +3030,6 @@ underlying system, so should run in the browser, Node, or Plask.
     });
     if (hasStorageField(data, "roomEpoch")) requireField(typeof data.roomEpoch === "string", "roomEpoch");
     if (hasStorageField(data, "sessionStartEstimated")) requireField(typeof data.sessionStartEstimated === "boolean", "sessionStartEstimated");
-    if (hasStorageField(data, "sessionHighs")) {
-      requireField(isStorageObject(data.sessionHighs), "sessionHighs");
-      runtime.STORAGE_HISTORY_SERIES.forEach(function(key) {
-        var high = data.sessionHighs[key];
-        requireField(isStorageObject(high) && isStorageNumber(high.value) && (high.time === null || isStorageTimestamp(high.time)), "sessionHighs." + key);
-        requireField(high.value >= Math.max.apply(null, [0].concat(data.history[key])), "sessionHighs." + key + " below retained history");
-        requireField(high.value === 0 || high.time !== null, "sessionHighs." + key + ".time");
-      });
-    }
     if (hasStorageField(data, "roomTotalHigh")) requireField(isStorageNumber(data.roomTotalHigh), "roomTotalHigh");
     if (hasStorageField(data, "pausedElapsedTime")) {
       requireField(isStorageTimestamp(data.pausedElapsedTime) && data.pausedElapsedTime <= Math.min(data.timestamp, Date.now()), "pausedElapsedTime");
@@ -3217,15 +3224,10 @@ underlying system, so should run in the browser, Node, or Plask.
       throw new Error("Invalid session file information.");
     }
     var data = file.session;
-    validateStoredSession(data);
-    if (data.schemaVersion !== runtime.STORAGE_SCHEMA_VERSION || !data.history.timestamps.length || !isStorageObject(data.sessionHighs) || !isStorageNumber(data.roomTotalHigh) || !(data.sessionStartedAt === null || isStorageTimestamp(data.sessionStartedAt)) || typeof data.sessionStartEstimated !== "boolean" || !isStorageTimestamp(data.pausedElapsedTime) || typeof data.isPaused !== "boolean" || typeof data.isStopped !== "boolean" || !(data.roomTotalHighTime === null || isStorageTimestamp(data.roomTotalHighTime))) {
+    validateStoredSession(data, { sessionFile: true });
+    if (data.schemaVersion !== runtime.STORAGE_SCHEMA_VERSION || !data.history.timestamps.length || !isStorageNumber(data.roomTotalHigh) || !(data.sessionStartedAt === null || isStorageTimestamp(data.sessionStartedAt)) || typeof data.sessionStartEstimated !== "boolean" || !isStorageTimestamp(data.pausedElapsedTime) || typeof data.isPaused !== "boolean" || typeof data.isStopped !== "boolean" || !(data.roomTotalHighTime === null || isStorageTimestamp(data.roomTotalHighTime))) {
       throw new Error("Session file is incomplete.");
     }
-    runtime.STORAGE_HISTORY_SERIES.forEach(function(key) {
-      if (!data.history[key].every(Number.isSafeInteger) || !Number.isSafeInteger(data.sessionHighs[key].value)) {
-        throw new Error("Session counts must be whole numbers.");
-      }
-    });
     var roomPeak = 0;
     data.history.timestamps.forEach(function(_, i) {
       var total = data.history.total[i] + data.history.anonymous[i];
@@ -12029,10 +12031,6 @@ underlying system, so should run in the browser, Node, or Plask.
     let backgroundRoomDraft = "", detachBackgroundStatus = null, detachComparisonDismissals = null;
     const pendingBackgroundSelection = /* @__PURE__ */ new Set();
     const followers = { summary: createAnalysisFollower(), compare: createAnalysisFollower(), history: createAnalysisFollower() };
-    try {
-      currentArchive = captureSessionFile();
-    } catch (error) {
-    }
     const content = dialog.querySelector("#tools-content"), message = dialog.querySelector("#tools-message");
     const current = () => dialog.isConnected && dialog.open && origin === location.href && generation === runtime.initGuard;
     function tell(text, error = false) {
@@ -12155,6 +12153,7 @@ underlying system, so should run in the browser, Node, or Plask.
         if (summaryThresholdSource) summaryThresholdSource.id = remap(summaryThresholdSource.id);
         for (const saved of analysisStates.values()) saved.ids = saved.ids.map(remap);
       }
+      historyDiscovery = String(automaticLibraryStatus(getModelName()).savedAt || "");
       noteDrafts.reconcile(library.entries);
       updateDraftNotice();
       return library;
@@ -12285,10 +12284,7 @@ underlying system, so should run in the browser, Node, or Plask.
       if (!reason) {
         if (tab === "history" && follower.enabled && !follower.identity) {
           const saved = automaticLibraryStatus(context.room).savedAt;
-          if (saved && historyDiscovery !== String(saved)) {
-            historyDiscovery = String(saved);
-            readLibrary();
-          }
+          if (saved && historyDiscovery !== String(saved)) readLibrary();
         }
         const selected = new Set(tab === "summary" ? [summaryPicker.id] : comparePicker.ids());
         const items = tab === "history" ? followedEntries() : sourceOptions().filter((item) => selected.has(item.id));
@@ -12487,7 +12483,7 @@ underlying system, so should run in the browser, Node, or Plask.
         const result = keepSessionInLibrary(archive);
         libraryRoom = archive.room.toLowerCase();
         Object.assign(libraryFilters, { room: libraryRoom, query: "", from: "", to: "", favorites: false });
-        render("library", true);
+        render("library", { revealSessions: true });
         tell(result.added ? "Session kept in the library." : result.updated ? "Library session updated; its name and notes were preserved." : "An equal or fuller session is already in the library.");
       }, "tools-keep").className = "tools-history-keep";
       if (replay) currentButton(actions, "Save file", (archive) => downloadDataFile(archive, archiveName(archive)), "tools-save-session");
@@ -12603,15 +12599,15 @@ underlying system, so should run in the browser, Node, or Plask.
           tell("Some entries could not be cleared: " + error.message, true);
         }
       }, "tools-clear-background-inactive").title = "Hide old tracking entries without deleting saved sessions or recovery data.";
-      refreshBackgroundControls();
+      if (!allowStart) refreshBackgroundControls();
     }
     function backgroundSourcesForView() {
       const raw = readPersistentBackgroundComparisonSources().sources;
       const displayed = new Map(readLiveModelSources().sources.map((source) => [source.id, source]));
       return raw.map((source) => displayed.get(source.id) || source);
     }
-    function inactiveBackgroundSources() {
-      return backgroundSourcesForView().filter((source) => ["stopped", "stale"].includes(source.status) && !isComparisonDismissed(source));
+    function inactiveBackgroundSources(sources = backgroundSourcesForView()) {
+      return sources.filter((source) => ["stopped", "stale"].includes(source.status) && !isComparisonDismissed(source));
     }
     function refreshBackgroundControls() {
       const status = dialog.querySelector("#tools-background-status");
@@ -12621,7 +12617,7 @@ underlying system, so should run in the browser, Node, or Plask.
         return !source || !isComparisonDismissed(source);
       });
       const clear = dialog.querySelector("#tools-clear-background-inactive");
-      if (clear) clear.disabled = !inactiveBackgroundSources().length;
+      if (clear) clear.disabled = !inactiveBackgroundSources(sources).length;
       status.hidden = !states.length;
       const visible = new Set(states.map((state) => state.room));
       for (const row of Array.from(status.children)) if (!visible.has(row.dataset.backgroundRoom)) row.remove();
@@ -12692,7 +12688,7 @@ underlying system, so should run in the browser, Node, or Plask.
       Object.assign(comparePicker.filters, { room: snapshot.room.toLowerCase(), query: "", from: "", to: "" });
       pickerOpen.compare = false;
       compareMode = "saved";
-      render("compare");
+      render("compare", { freshLibrary: state });
       (_a = dialog.querySelector("#tools-analysis-chart") || dialog.querySelector("#tools-session-picker > summary")) == null ? void 0 : _a.focus();
     }
     function openSavedComparison() {
@@ -12725,7 +12721,7 @@ underlying system, so should run in the browser, Node, or Plask.
       Object.assign(comparePicker.filters, { room: (snapshot == null ? void 0 : snapshot.room.toLowerCase()) || (pageRoom === "unknown" ? "" : pageRoom.toLowerCase()), query: "", from: "", to: "" });
       pickerOpen.compare = !ids.length;
       compareMode = "saved";
-      render("compare");
+      render("compare", { freshLibrary: state });
       if (!snapshot) tell("Choose a model or session first. Saved sessions compares that model with its earlier saved sessions.");
       else if (!ids.length) tell("No earlier saved sessions for " + snapshot.room + ". Keep an earlier session for this model to compare with.");
     }
@@ -12743,9 +12739,9 @@ underlying system, so should run in the browser, Node, or Plask.
       (_a = dialog.querySelector("#tools-recent-comparison")) == null ? void 0 : _a.scrollIntoView({ block: "nearest" });
     }
     function openHistory(room2) {
-      readLibrary();
+      const freshLibrary = readLibrary();
       libraryRoom = room2;
-      render("history");
+      render("history", { freshLibrary });
       dialog.querySelector("#tools-history-back").focus();
     }
     function renderLibrary() {
@@ -12753,7 +12749,6 @@ underlying system, so should run in the browser, Node, or Plask.
       currentCard();
       currentCard(true);
       observedSignature = "";
-      refreshCurrent();
       updateSessionToolsStatus();
       let limits = null, capacityError = "";
       try {
@@ -12880,7 +12875,7 @@ underlying system, so should run in the browser, Node, or Plask.
         const rooms = new Set(bundle.library.map((entry) => entry.archive.room.toLowerCase()));
         libraryRoom = rooms.size === 1 ? [...rooms][0] : "*";
         Object.assign(libraryFilters, { room: libraryRoom, query: "", from: "", to: "", favorites: false });
-        render("library", true);
+        render("library", { revealSessions: true });
         tell("Imported: " + result.recordings + " new, " + result.updatedRecordings + " updated, " + result.favoriteModels + " favorite models added; existing sessions and model choices were preserved.");
       }, true), "tools-import-session").title = "Import session files or Library bundles. Imported favorites need confirmation before automatic keeping.";
       button(actions, "Refresh", () => render("library"), "tools-refresh-library").title = "Refresh list from this browser";
@@ -13141,7 +13136,7 @@ underlying system, so should run in the browser, Node, or Plask.
       if (!library) readLibrary();
       const heading = node(content, "div", void 0, "tools-actions");
       button(heading, "‹ Sessions", () => {
-        render("library", true);
+        render("library", { revealSessions: true });
         (dialog.querySelector("#tools-model-history") || dialog.querySelector("#tools-sessions-book-toggle")).focus();
       }, "tools-history-back");
       node(heading, "h3", "Model history · " + libraryRoom);
@@ -13505,7 +13500,7 @@ underlying system, so should run in the browser, Node, or Plask.
       const active = next === "history" || next === "drafts" ? "library" : next;
       dialog.querySelectorAll("[data-tools-tab]").forEach((button2) => button2.setAttribute("aria-pressed", String(button2.dataset.toolsTab === active)));
     }
-    function render(next, revealSessions = false) {
+    function render(next, { revealSessions = false, freshLibrary = null } = {}) {
       var _a;
       if (opening) {
         requestedTab = next;
@@ -13536,7 +13531,7 @@ underlying system, so should run in the browser, Node, or Plask.
       analysisSources = null;
       analysisOutput = null;
       analysisReports = null;
-      if (next !== tab) library = null;
+      if (next !== tab) library = freshLibrary;
       tab = next;
       fileRequest++;
       chartDraw = null;
@@ -13735,6 +13730,7 @@ underlying system, so should run in the browser, Node, or Plask.
       }
       if (!active()) return;
       opening = false;
+      if (requestedTab !== "library") refreshCurrent();
       render(requestedTab);
     }
     dialog.querySelector("#tools-close").focus();

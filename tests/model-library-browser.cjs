@@ -135,7 +135,14 @@ const source=prepareSource(fs.readFileSync(path.join(__dirname,'../tierscope.use
  const priorIds=await page.evaluate(()=>ViewerTracker.__models.older());
  await page.evaluate(()=>ViewerTracker.__models.replay());await page.click('#tools-refresh-library');
  const beforeCompare=await page.evaluate(()=>ViewerTracker.__models.state()),storedBefore=await page.evaluate(()=>JSON.stringify(ViewerTracker.__models.library().entries));
+ const storedCount=await page.evaluate(()=>{
+  const get=GM_getValue, prefix='tierscope:library:v1:';
+  window.previousReads=0;
+  window.GM_getValue=(key,d)=>{if(key.startsWith(prefix))previousReads++;return get(key,d);};
+  return GM_listValues().filter(key=>key.startsWith(prefix)).length;
+ });
  await page.locator('#tools-compare-previous').focus();await page.keyboard.press('Enter');
+ assert.equal(await page.evaluate(()=>previousReads),storedCount,'selection and rendering share one fresh read on Compare with previous');
  assert.equal(await page.locator('[data-tools-tab=compare]').getAttribute('aria-pressed'),'true');
  assert.equal(await page.locator('#tools-recording-picker').getAttribute('open'),null);
  assert.deepEqual(await page.locator('[id^=tools-source-]').evaluateAll(els=>els.map(e=>e.value)),['live',...priorIds]);

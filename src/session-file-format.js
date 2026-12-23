@@ -11,20 +11,15 @@ export function validateSessionFile(file) {
         throw new Error('Invalid session file information.');
     }
     var data = file.session;
-    validateStoredSession(data);
+    validateStoredSession(data, {sessionFile: true});
     if (data.schemaVersion !== runtime.STORAGE_SCHEMA_VERSION || !data.history.timestamps.length ||
-        !isStorageObject(data.sessionHighs) || !isStorageNumber(data.roomTotalHigh) ||
+        !isStorageNumber(data.roomTotalHigh) ||
         !(data.sessionStartedAt === null || isStorageTimestamp(data.sessionStartedAt)) ||
         typeof data.sessionStartEstimated !== 'boolean' || !isStorageTimestamp(data.pausedElapsedTime) ||
         typeof data.isPaused !== 'boolean' || typeof data.isStopped !== 'boolean' ||
         !(data.roomTotalHighTime === null || isStorageTimestamp(data.roomTotalHighTime))) {
         throw new Error('Session file is incomplete.');
     }
-    runtime.STORAGE_HISTORY_SERIES.forEach(function(key) {
-        if (!data.history[key].every(Number.isSafeInteger) || !Number.isSafeInteger(data.sessionHighs[key].value)) {
-            throw new Error('Session counts must be whole numbers.');
-        }
-    });
     var roomPeak = 0;
     data.history.timestamps.forEach(function(_, i) {
         var total = data.history.total[i] + data.history.anonymous[i];
