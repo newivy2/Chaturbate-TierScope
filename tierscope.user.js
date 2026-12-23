@@ -3311,6 +3311,7 @@ underlying system, so should run in the browser, Node, or Plask.
   // src/session-library.js
   var LIBRARY_PREFIX = "tierscope:library:v1:";
   var LIBRARY_CACHE_MAX_COUNT = 500;
+  var OPEN_LIBRARY_CACHE_MAX_COUNT = 2e3;
   var LIBRARY_CACHE_MAX_BYTES = 25 * LIBRARY_MEGABYTE;
   function libraryRecordKey(id) {
     if (typeof id !== "string" || !/^[a-z0-9_-]{1,100}$/i.test(id)) throw new Error("Invalid library record.");
@@ -3365,7 +3366,8 @@ underlying system, so should run in the browser, Node, or Plask.
     }
     return null;
   }
-  function createLibraryReader() {
+  function createLibraryReader({ forView = false } = {}) {
+    const maxCount = forView ? OPEN_LIBRARY_CACHE_MAX_COUNT : LIBRARY_CACHE_MAX_COUNT;
     const cache = /* @__PURE__ */ new Map();
     let recent = /* @__PURE__ */ new Map(), opening = null;
     function prepareOpening(current, progress) {
@@ -3375,7 +3377,7 @@ underlying system, so should run in the browser, Node, or Plask.
     }
     function read(prepared = opening) {
       opening = null;
-      return readSessionLibrary(cache, prepared);
+      return readSessionLibrary(cache, prepared, maxCount);
     }
     function readRecent(at, windowMs) {
       const next = /* @__PURE__ */ new Map(), eligible = /* @__PURE__ */ new Set(), cutoff = Math.max(0, at - windowMs);
@@ -3543,7 +3545,7 @@ underlying system, so should run in the browser, Node, or Plask.
       sessions.set(sessionKey, siblings);
     }
   }
-  function readSessionLibrary(cache = null, prepared = null) {
+  function readSessionLibrary(cache = null, prepared = null, maxCount = LIBRARY_CACHE_MAX_COUNT) {
     const entries = [], damaged = [], unavailable = [], malformed = [], sessions = /* @__PURE__ */ new Map();
     let bytes = 0, cachedBytes = 0, cachedCount = 0;
     let keys;
@@ -3591,7 +3593,7 @@ underlying system, so should run in the browser, Node, or Plask.
       }
       try {
         if (cache) {
-          if (typeof raw === "string" && cachedCount < LIBRARY_CACHE_MAX_COUNT && cachedBytes + recordBytes <= LIBRARY_CACHE_MAX_BYTES) {
+          if (typeof raw === "string" && cachedCount < maxCount && cachedBytes + recordBytes <= LIBRARY_CACHE_MAX_BYTES) {
             if (!cached) cache.set(key, { raw, bytes: recordBytes, data: freezeLibraryRecord(data) });
             cachedBytes += recordBytes;
             cachedCount++;
@@ -12001,7 +12003,7 @@ underlying system, so should run in the browser, Node, or Plask.
     dialog.innerHTML = libraryShell();
     document.body.appendChild(dialog);
     let currentArchive = null, liveComparisonArchive = null, library = null, tab = "library", fileRequest = 0, chartObserver = null;
-    const libraryReader2 = createLibraryReader();
+    const libraryReader2 = createLibraryReader({ forView: true });
     let opening = true, requestedTab = "library";
     const modelHistoryReader = createModelHistoryReader();
     const modelCardReader = createModelCardReader();

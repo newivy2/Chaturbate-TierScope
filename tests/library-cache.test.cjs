@@ -68,11 +68,22 @@ test('the reader bounds cached records without hiding an over-capacity library',
  assert.equal(reader.read().count,501);assert.equal(calls(),502,'only 500 records can be retained in the cache');
 });
 
+test('the open Library caches up to 2,000 recordings and discards them all on clear',()=>{
+ const h=fresh(), entry=seed(h), calls=h.d.countValidations();
+ for(let i=1;i<=2000;i++)h.storage.set('tierscope:library:v1:r'+i,entry.raw.replace('"room":"one"','"room":"r'+i+'"'));
+ const reader=h.d.createLibraryReader({forView:true});
+ assert.equal(reader.read().count,2001);assert.equal(calls(),2001);
+ assert.equal(reader.read().count,2001);assert.equal(calls(),2002,'one recording exceeds the count limit');
+ reader.clear();assert.equal(reader.read().count,2001);assert.equal(calls(),4003);
+});
+
 test('oversized raw records are readable but cannot consume the entire cache budget',()=>{
  const h=fresh(),entry=seed(h),reader=h.d.createLibraryReader();
  h.storage.set('tierscope:library:v1:oversized',JSON.stringify({...JSON.parse(entry.raw),padding:'x'.repeat(h.d.LIBRARY_CACHE_MAX_BYTES),archive:{...entry.archive,room:'huge'}}));
  const calls=h.d.countValidations();assert.equal(reader.read().count,2);assert.equal(calls(),2);
  assert.equal(reader.read().count,2);assert.equal(calls(),3,'oversized record is not retained');
+ const view=h.d.createLibraryReader({forView:true});
+ assert.equal(view.read().count,2);assert.equal(view.read().count,2);assert.equal(calls(),6,'the view still honors the byte limit');
 });
 
 test('Last 24h refreshes validate only changed or newly relevant records beyond the Library cache', () => {

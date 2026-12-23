@@ -7,6 +7,7 @@ import { freezeRecordingData } from './immutable-data.js';
 
 export const LIBRARY_PREFIX = 'tierscope:library:v1:';
 export const LIBRARY_CACHE_MAX_COUNT = 500;
+const OPEN_LIBRARY_CACHE_MAX_COUNT = 2000;
 export const LIBRARY_CACHE_MAX_BYTES = 25 * LIBRARY_MEGABYTE;
 
 export function libraryRecordKey(id) {
@@ -78,9 +79,10 @@ function findLibraryMatch(entries, archive) {
     return null;
 }
 
-// One reader belongs to one open Library. All operations re-read keys and raw
-// values. Only the read-only comparison may show a previous version on error.
-export function createLibraryReader() {
+// The larger reader belongs only to the open dialog. Auto's longer-lived
+// readers retain the smaller budget. Both recheck keys and exact stored text.
+export function createLibraryReader({forView = false} = {}) {
+    const maxCount = forView ? OPEN_LIBRARY_CACHE_MAX_COUNT : LIBRARY_CACHE_MAX_COUNT;
     const cache = new Map();
     let recent = new Map(), opening = null;
     function prepareOpening(current, progress) {
@@ -92,7 +94,7 @@ export function createLibraryReader() {
         // The first view consumes the temporary records once. Later reads can
         // only reuse data that fit in this reader's bounded cache.
         opening = null;
-        return readSessionLibrary(cache, prepared);
+        return readSessionLibrary(cache, prepared, maxCount);
     }
     function readRecent(at, windowMs) {
         // Poll raw values, never favorites, drafts or unrelated Library tools.
@@ -238,7 +240,7 @@ function groupLibraryRecord(entries, sessions, key, raw, data) {
     } else { entries.push(entry); siblings.push(entry); sessions.set(sessionKey, siblings); }
 }
 
-export function readSessionLibrary(cache = null, prepared = null) {
+export function readSessionLibrary(cache = null, prepared = null, maxCount = LIBRARY_CACHE_MAX_COUNT) {
     const entries = [], damaged = [], unavailable = [], malformed = [], sessions = new Map();
     let bytes = 0, cachedBytes = 0, cachedCount = 0;
     let keys;
@@ -266,7 +268,7 @@ export function readSessionLibrary(cache = null, prepared = null) {
         }
         try {
             if (cache) {
-                if (typeof raw === 'string' && cachedCount < LIBRARY_CACHE_MAX_COUNT && cachedBytes + recordBytes <= LIBRARY_CACHE_MAX_BYTES) {
+                if (typeof raw === 'string' && cachedCount < maxCount && cachedBytes + recordBytes <= LIBRARY_CACHE_MAX_BYTES) {
                     if (!cached) cache.set(key, {raw, bytes: recordBytes, data: freezeLibraryRecord(data)});
                     cachedBytes += recordBytes; cachedCount++;
                 } else cache.delete(key);

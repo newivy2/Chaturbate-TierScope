@@ -91,7 +91,7 @@ export function openSessionTools(focusTarget) {
     dialog.innerHTML = libraryShell();
     document.body.appendChild(dialog);
     let currentArchive = null, liveComparisonArchive = null, library = null, tab = 'library', fileRequest = 0, chartObserver = null;
-    const libraryReader = createLibraryReader();
+    const libraryReader = createLibraryReader({forView: true});
     let opening = true, requestedTab = 'library';
     const modelHistoryReader = createModelHistoryReader();
     const modelCardReader = createModelCardReader();
