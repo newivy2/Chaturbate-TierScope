@@ -1,5 +1,5 @@
 import { readLibraryLimits } from './library-capacity.js';
-import { LIBRARY_MEGABYTE } from './library-capacity-data.js';
+import { LIBRARY_LIMIT_RANGES, LIBRARY_MEGABYTE } from './library-capacity-data.js';
 import { makeStorageId } from './record-validation.js';
 import { runtime } from './runtime.js';
 import { validateSessionFile } from './session-file-format.js';
@@ -7,6 +7,7 @@ import { freezeRecordingData } from './immutable-data.js';
 
 export const LIBRARY_PREFIX = 'tierscope:library:v1:';
 export const LIBRARY_CACHE_MAX_COUNT = 500;
+const OPEN_LIBRARY_CACHE_MAX_COUNT = 2000;
 export const LIBRARY_CACHE_MAX_BYTES = 25 * LIBRARY_MEGABYTE;
 
 export function libraryRecordKey(id) {
@@ -78,11 +79,23 @@ function findLibraryMatch(entries, archive) {
     return null;
 }
 
-// One reader belongs to one open Library. All operations re-read keys and raw
-// values. Only the read-only comparison may show a previous version on error.
-export function createLibraryReader() {
+// The larger reader belongs only to the open dialog. Auto's longer-lived
+// readers retain the smaller budget. Both recheck keys and exact stored text.
+export function createLibraryReader({forView = false} = {}) {
+    const maxCount = forView ? OPEN_LIBRARY_CACHE_MAX_COUNT : LIBRARY_CACHE_MAX_COUNT;
     const cache = new Map();
-    let recent = new Map();
+    let recent = new Map(), opening = null;
+    function prepareOpening(current, progress) {
+        const records = new Map();
+        opening = records;
+        return prepareLibraryRecords(cache, () => opening === records && current(), {records, progress});
+    }
+    function read(prepared = opening) {
+        // The first view consumes the temporary records once. Later reads can
+        // only reuse data that fit in this reader's bounded cache.
+        opening = null;
+        return readSessionLibrary(cache, prepared, maxCount);
+    }
     function readRecent(at, windowMs) {
         // Poll raw values, never favorites, drafts or unrelated Library tools.
         // Keep bounds for older groups so time changes and new siblings can
@@ -131,8 +144,8 @@ export function createLibraryReader() {
         recent = next;
         return {entries, errors, retained};
     }
-    return {read: prepared => readSessionLibrary(cache, prepared), prepare: current => prepareLibraryRecords(cache, current),
-        readRecent, clear() {cache.clear(); recent.clear();}};
+    return {read, prepareOpening, prepare: current => prepareLibraryRecords(cache, current),
+        readRecent, clear() {opening?.clear(); opening = null; cache.clear(); recent.clear();}};
 }
 
 function freezeLibraryRecord(data) {
@@ -167,30 +180,44 @@ function readLibraryRecord(key, raw) {
 
 const libraryTask = () => new Promise(resolve => setTimeout(resolve, 0));
 const libraryClock = () => window.performance?.now() ?? Date.now();
+function yieldLibraryView() {
+    return window.scheduler?.yield ? window.scheduler.yield() : libraryTask();
+}
 
-// Decode in short tasks before a scan-triggered checkpoint. These are temporary
-// hints: the actual write still reads storage and compares the exact raw text.
-async function prepareLibraryRecords(cache, current) {
-    await libraryTask();
-    const prepared = new Map();
+// Decode in short tasks before opening or a scan-triggered checkpoint. The
+// final read lists keys again and only uses hints with identical raw text.
+async function prepareLibraryRecords(cache, current, opening = null) {
+    if (!opening) await libraryTask();
+    const prepared = opening?.records || new Map();
     if (!current()) return prepared;
     const keys = GM_listValues().filter(key => key.startsWith(LIBRARY_PREFIX));
-    const {maxSessions, maxMegabytes} = readLibraryLimits();
+    // Lowering a local save limit must not force a large existing Library
+    // through synchronous validation. Opening never authorizes a write.
+    const {maxSessions, maxMegabytes} = opening ? LIBRARY_LIMIT_RANGES : readLibraryLimits();
+    if (opening && keys.length > 64) {
+        opening.progress(0, keys.length);
+        await yieldLibraryView();
+        if (!current()) return prepared;
+    }
     let remainingBytes = maxMegabytes * LIBRARY_MEGABYTE;
     let until = libraryClock() + 8;
-    for (const key of keys) {
+    for (const [index, key] of keys.entries()) {
         // The commit re-reads cached keys and decodes any whose raw value changed.
         if (cache.has(key)) continue;
         let raw;
-        try { raw = GM_getValue(key, undefined); } catch (_) { /* The write will retry the read and report unreadable values. */ }
+        try { raw = GM_getValue(key, undefined); } catch (_) { /* The final read retries and reports unreadable values. */ }
         if (typeof raw === 'string') {
             const record = readLibraryRecord(key, raw);
             remainingBytes -= record.bytes ?? 0;
             if (remainingBytes < 0 || prepared.size >= maxSessions) break;
+            if (opening && record.data) freezeLibraryRecord(record.data);
             prepared.set(key, record);
         }
-        if (libraryClock() >= until) {
-            await libraryTask();
+        if (libraryClock() >= until || (opening && (index + 1) % 100 === 0)) {
+            if (opening) {
+                opening.progress(index + 1, keys.length);
+                await yieldLibraryView();
+            } else await libraryTask();
             if (!current()) return prepared;
             until = libraryClock() + 8;
         }
@@ -213,7 +240,7 @@ function groupLibraryRecord(entries, sessions, key, raw, data) {
     } else { entries.push(entry); siblings.push(entry); sessions.set(sessionKey, siblings); }
 }
 
-export function readSessionLibrary(cache = null, prepared = null) {
+export function readSessionLibrary(cache = null, prepared = null, maxCount = LIBRARY_CACHE_MAX_COUNT) {
     const entries = [], damaged = [], unavailable = [], malformed = [], sessions = new Map();
     let bytes = 0, cachedBytes = 0, cachedCount = 0;
     let keys;
@@ -241,7 +268,7 @@ export function readSessionLibrary(cache = null, prepared = null) {
         }
         try {
             if (cache) {
-                if (typeof raw === 'string' && cachedCount < LIBRARY_CACHE_MAX_COUNT && cachedBytes + recordBytes <= LIBRARY_CACHE_MAX_BYTES) {
+                if (typeof raw === 'string' && cachedCount < maxCount && cachedBytes + recordBytes <= LIBRARY_CACHE_MAX_BYTES) {
                     if (!cached) cache.set(key, {raw, bytes: recordBytes, data: freezeLibraryRecord(data)});
                     cachedBytes += recordBytes; cachedCount++;
                 } else cache.delete(key);

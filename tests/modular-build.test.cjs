@@ -18,6 +18,7 @@ const reviewedChanges = new Set([
   'scheduleInit', // Scheduled initialization waits for a stable room. See room-ownership.test.cjs.
   'createGifSurface', 'drawGifSparkline', 'drawGifSummary', // Indexed pixels only. See gif.test.cjs.
   'normalizeStoredSession', // Restrict imported highs to aggregate fields. See recovery-integrity.test.cjs.
+  'validateStoredSession', 'validateSessionFile', // Single-pass series checks. See session-files-windows.test.cjs.
   // Offline/transport classification: connection-recovery unit and native browser fixtures.
   'acquireAPISnapshot', 'recordRequestFailure', 'requestPolicyMessage',
   'parseGetChatUserListResponse', // optional numeric header: acquisition-csv and paired browser fixtures

@@ -1,0 +1,1415 @@
+[
+  {
+    "chromium": "151.0.7922.34",
+    "cpuThrottle": 1,
+    "rounds": 5,
+    "models": 100,
+    "builds": [
+      {
+        "sha256": "0c3cf77569671d02e075958c9f649fd0295ea3402d727ffa41f3f745d0c6fbdc",
+        "measurements": [
+          {
+            "beforeHeap": {
+              "usedSize": 18908896,
+              "backingStorageSize": 794091
+            },
+            "open": {
+              "handlerMs": 201.89999999990687,
+              "initialLayoutMs": 201.89999999990687,
+              "readyMs": 201.89999999990687,
+              "longTasksMs": [
+                203
+              ],
+              "reads": 1320,
+              "decodes": 1320
+            },
+            "openHeap": {
+              "usedSize": 20915252,
+              "backingStorageSize": 17583814
+            },
+            "refresh": {
+              "handlerMs": 102.39999999990687,
+              "initialLayoutMs": 103.39999999990687,
+              "readyMs": 103.39999999990687,
+              "longTasksMs": [
+                104
+              ],
+              "reads": 1320,
+              "decodes": 820
+            },
+            "expand": {
+              "handlerMs": 0.09999999986030161,
+              "initialLayoutMs": 5,
+              "readyMs": 5,
+              "longTasksMs": [],
+              "reads": 0,
+              "decodes": 0
+            },
+            "folder": {
+              "handlerMs": 4.600000000093132,
+              "initialLayoutMs": 4.600000000093132,
+              "readyMs": 4.600000000093132,
+              "longTasksMs": [],
+              "reads": 0,
+              "decodes": 0
+            },
+            "history": {
+              "handlerMs": 192.0999999998603,
+              "initialLayoutMs": 192.0999999998603,
+              "readyMs": 192.0999999998603,
+              "longTasksMs": [
+                192
+              ],
+              "reads": 2640,
+              "decodes": 1640
+            },
+            "closedHeap": {
+              "usedSize": 2684280,
+              "backingStorageSize": 17585487
+            },
+            "reopen": {
+              "handlerMs": 177.69999999995343,
+              "initialLayoutMs": 177.69999999995343,
+              "readyMs": 177.69999999995343,
+              "longTasksMs": [
+                178
+              ],
+              "reads": 1320,
+              "decodes": 1320
+            }
+          },
+          {
+            "beforeHeap": {
+              "usedSize": 18908176,
+              "backingStorageSize": 794077
+            },
+            "open": {
+              "handlerMs": 185.39999999990687,
+              "initialLayoutMs": 185.39999999990687,
+              "readyMs": 185.39999999990687,
+              "longTasksMs": [
+                187
+              ],
+              "reads": 1320,
+              "decodes": 1320
+            },
+            "openHeap": {
+              "usedSize": 20915252,
+              "backingStorageSize": 17583814
+            },
+            "refresh": {
+              "handlerMs": 110.5,
+              "initialLayoutMs": 111.5,
+              "readyMs": 111.5,
+              "longTasksMs": [
+                112
+              ],
+              "reads": 1320,
+              "decodes": 820
+            },
+            "expand": {
+              "handlerMs": 0,
+              "initialLayoutMs": 4.600000000093132,
+              "readyMs": 4.699999999953434,
+              "longTasksMs": [],
+              "reads": 0,
+              "decodes": 0
+            },
+            "folder": {
+              "handlerMs": 5.100000000093132,
+              "initialLayoutMs": 5.199999999953434,
+              "readyMs": 5.199999999953434,
+              "longTasksMs": [],
+              "reads": 0,
+              "decodes": 0
+            },
+            "history": {
+              "handlerMs": 194.10000000009313,
+              "initialLayoutMs": 194.19999999995343,
+              "readyMs": 194.19999999995343,
+              "longTasksMs": [
+                194
+              ],
+              "reads": 2640,
+              "decodes": 1640
+            },
+            "closedHeap": {
+              "usedSize": 2684484,
+              "backingStorageSize": 17585487
+            },
+            "reopen": {
+              "handlerMs": 185.60000000009313,
+              "initialLayoutMs": 185.60000000009313,
+              "readyMs": 185.60000000009313,
+              "longTasksMs": [
+                186
+              ],
+              "reads": 1320,
+              "decodes": 1320
+            }
+          },
+          {
+            "beforeHeap": {
+              "usedSize": 18908896,
+              "backingStorageSize": 794091
+            },
+            "open": {
+              "handlerMs": 183.70000000018626,
+              "initialLayoutMs": 183.80000000004657,
+              "readyMs": 183.80000000004657,
+              "longTasksMs": [
+                185
+              ],
+              "reads": 1320,
+              "decodes": 1320
+            },
+            "openHeap": {
+              "usedSize": 20912836,
+              "backingStorageSize": 17583814
+            },
+            "refresh": {
+              "handlerMs": 98.79999999981374,
+              "initialLayoutMs": 99.79999999981374,
+              "readyMs": 99.79999999981374,
+              "longTasksMs": [
+                100
+              ],
+              "reads": 1320,
+              "decodes": 820
+            },
+            "expand": {
+              "handlerMs": 0.09999999986030161,
+              "initialLayoutMs": 4.399999999906868,
+              "readyMs": 4.399999999906868,
+              "longTasksMs": [],
+              "reads": 0,
+              "decodes": 0
+            },
+            "folder": {
+              "handlerMs": 4.600000000093132,
+              "initialLayoutMs": 4.600000000093132,
+              "readyMs": 4.600000000093132,
+              "longTasksMs": [],
+              "reads": 0,
+              "decodes": 0
+            },
+            "history": {
+              "handlerMs": 178.4000000001397,
+              "initialLayoutMs": 178.4000000001397,
+              "readyMs": 178.4000000001397,
+              "longTasksMs": [
+                178
+              ],
+              "reads": 2640,
+              "decodes": 1640
+            },
+            "closedHeap": {
+              "usedSize": 2684280,
+              "backingStorageSize": 17585487
+            },
+            "reopen": {
+              "handlerMs": 169.9000000001397,
+              "initialLayoutMs": 170,
+              "readyMs": 170,
+              "longTasksMs": [
+                170
+              ],
+              "reads": 1320,
+              "decodes": 1320
+            }
+          },
+          {
+            "beforeHeap": {
+              "usedSize": 18908176,
+              "backingStorageSize": 794077
+            },
+            "open": {
+              "handlerMs": 194.30000000004657,
+              "initialLayoutMs": 194.30000000004657,
+              "readyMs": 194.30000000004657,
+              "longTasksMs": [
+                196
+              ],
+              "reads": 1320,
+              "decodes": 1320
+            },
+            "openHeap": {
+              "usedSize": 20912708,
+              "backingStorageSize": 17583814
+            },
+            "refresh": {
+              "handlerMs": 108.80000000004657,
+              "initialLayoutMs": 109.69999999995343,
+              "readyMs": 109.80000000004657,
+              "longTasksMs": [
+                110
+              ],
+              "reads": 1320,
+              "decodes": 820
+            },
+            "expand": {
+              "handlerMs": 0.09999999986030161,
+              "initialLayoutMs": 5.099999999860302,
+              "readyMs": 5.199999999953434,
+              "longTasksMs": [],
+              "reads": 0,
+              "decodes": 0
+            },
+            "folder": {
+              "handlerMs": 5.199999999953434,
+              "initialLayoutMs": 5.199999999953434,
+              "readyMs": 5.199999999953434,
+              "longTasksMs": [],
+              "reads": 0,
+              "decodes": 0
+            },
+            "history": {
+              "handlerMs": 229.19999999995343,
+              "initialLayoutMs": 229.19999999995343,
+              "readyMs": 229.19999999995343,
+              "longTasksMs": [
+                229
+              ],
+              "reads": 2640,
+              "decodes": 1640
+            },
+            "closedHeap": {
+              "usedSize": 2684344,
+              "backingStorageSize": 17585487
+            },
+            "reopen": {
+              "handlerMs": 179.70000000018626,
+              "initialLayoutMs": 179.70000000018626,
+              "readyMs": 179.70000000018626,
+              "longTasksMs": [
+                180
+              ],
+              "reads": 1320,
+              "decodes": 1320
+            }
+          },
+          {
+            "beforeHeap": {
+              "usedSize": 18908176,
+              "backingStorageSize": 794077
+            },
+            "open": {
+              "handlerMs": 184.9000000001397,
+              "initialLayoutMs": 184.9000000001397,
+              "readyMs": 184.9000000001397,
+              "longTasksMs": [
+                186
+              ],
+              "reads": 1320,
+              "decodes": 1320
+            },
+            "openHeap": {
+              "usedSize": 20915316,
+              "backingStorageSize": 17583814
+            },
+            "refresh": {
+              "handlerMs": 111,
+              "initialLayoutMs": 111.9000000001397,
+              "readyMs": 111.9000000001397,
+              "longTasksMs": [
+                112
+              ],
+              "reads": 1320,
+              "decodes": 820
+            },
+            "expand": {
+              "handlerMs": 0.10000000009313226,
+              "initialLayoutMs": 4.400000000139698,
+              "readyMs": 4.400000000139698,
+              "longTasksMs": [],
+              "reads": 0,
+              "decodes": 0
+            },
+            "folder": {
+              "handlerMs": 4.7000000001862645,
+              "initialLayoutMs": 4.7000000001862645,
+              "readyMs": 4.7000000001862645,
+              "longTasksMs": [],
+              "reads": 0,
+              "decodes": 0
+            },
+            "history": {
+              "handlerMs": 197.29999999981374,
+              "initialLayoutMs": 197.29999999981374,
+              "readyMs": 197.29999999981374,
+              "longTasksMs": [
+                197
+              ],
+              "reads": 2640,
+              "decodes": 1640
+            },
+            "closedHeap": {
+              "usedSize": 2684364,
+              "backingStorageSize": 17585487
+            },
+            "reopen": {
+              "handlerMs": 191.89999999990687,
+              "initialLayoutMs": 191.89999999990687,
+              "readyMs": 191.89999999990687,
+              "longTasksMs": [
+                192
+              ],
+              "reads": 1320,
+              "decodes": 1320
+            }
+          }
+        ],
+        "version": "3.35.0",
+        "recordings": 1320,
+        "samplesPerRecording": 214,
+        "bytes": 16762890
+      },
+      {
+        "sha256": "e1e316c285a3cecaebef6eb7af3d5bde746030d7da7df029245c33bc0ff9ae90",
+        "measurements": [
+          {
+            "beforeHeap": {
+              "usedSize": 18919136,
+              "backingStorageSize": 797447
+            },
+            "open": {
+              "handlerMs": 6.599999999860302,
+              "initialLayoutMs": 6.800000000046566,
+              "readyMs": 144.89999999990687,
+              "longTasksMs": [],
+              "reads": 2640,
+              "decodes": 1320
+            },
+            "openHeap": {
+              "usedSize": 22349192,
+              "backingStorageSize": 17594919
+            },
+            "refresh": {
+              "handlerMs": 5.5,
+              "initialLayoutMs": 6.199999999953434,
+              "readyMs": 6.199999999953434,
+              "longTasksMs": [],
+              "reads": 1320,
+              "decodes": 0
+            },
+            "expand": {
+              "handlerMs": 0.19999999995343387,
+              "initialLayoutMs": 1,
+              "readyMs": 17.699999999953434,
+              "longTasksMs": [],
+              "reads": 0,
+              "decodes": 0
+            },
+            "folder": {
+              "handlerMs": 5.800000000046566,
+              "initialLayoutMs": 5.800000000046566,
+              "readyMs": 5.800000000046566,
+              "longTasksMs": [],
+              "reads": 0,
+              "decodes": 0
+            },
+            "history": {
+              "handlerMs": 19.800000000046566,
+              "initialLayoutMs": 19.800000000046566,
+              "readyMs": 19.800000000046566,
+              "longTasksMs": [],
+              "reads": 1320,
+              "decodes": 0
+            },
+            "closedHeap": {
+              "usedSize": 2651804,
+              "backingStorageSize": 17598244
+            },
+            "reopen": {
+              "handlerMs": 3.2000000001862645,
+              "initialLayoutMs": 3.300000000046566,
+              "readyMs": 132,
+              "longTasksMs": [],
+              "reads": 2640,
+              "decodes": 1320
+            }
+          },
+          {
+            "beforeHeap": {
+              "usedSize": 18919772,
+              "backingStorageSize": 797461
+            },
+            "open": {
+              "handlerMs": 6.100000000093132,
+              "initialLayoutMs": 6.300000000046566,
+              "readyMs": 154.9000000001397,
+              "longTasksMs": [],
+              "reads": 2640,
+              "decodes": 1320
+            },
+            "openHeap": {
+              "usedSize": 22349324,
+              "backingStorageSize": 17594919
+            },
+            "refresh": {
+              "handlerMs": 6,
+              "initialLayoutMs": 6.7999999998137355,
+              "readyMs": 6.7999999998137355,
+              "longTasksMs": [],
+              "reads": 1320,
+              "decodes": 0
+            },
+            "expand": {
+              "handlerMs": 0,
+              "initialLayoutMs": 0.6000000000931323,
+              "readyMs": 13.600000000093132,
+              "longTasksMs": [],
+              "reads": 0,
+              "decodes": 0
+            },
+            "folder": {
+              "handlerMs": 4.7000000001862645,
+              "initialLayoutMs": 4.800000000046566,
+              "readyMs": 4.800000000046566,
+              "longTasksMs": [],
+              "reads": 0,
+              "decodes": 0
+            },
+            "history": {
+              "handlerMs": 17.9000000001397,
+              "initialLayoutMs": 17.9000000001397,
+              "readyMs": 17.9000000001397,
+              "longTasksMs": [],
+              "reads": 1320,
+              "decodes": 0
+            },
+            "closedHeap": {
+              "usedSize": 2651916,
+              "backingStorageSize": 17598244
+            },
+            "reopen": {
+              "handlerMs": 3,
+              "initialLayoutMs": 3.0999999998603016,
+              "readyMs": 130.0999999998603,
+              "longTasksMs": [],
+              "reads": 2640,
+              "decodes": 1320
+            }
+          },
+          {
+            "beforeHeap": {
+              "usedSize": 18919772,
+              "backingStorageSize": 797461
+            },
+            "open": {
+              "handlerMs": 7.199999999953434,
+              "initialLayoutMs": 7.300000000046566,
+              "readyMs": 184.19999999995343,
+              "longTasksMs": [],
+              "reads": 2640,
+              "decodes": 1320
+            },
+            "openHeap": {
+              "usedSize": 22348692,
+              "backingStorageSize": 17594919
+            },
+            "refresh": {
+              "handlerMs": 6,
+              "initialLayoutMs": 6.900000000139698,
+              "readyMs": 6.900000000139698,
+              "longTasksMs": [],
+              "reads": 1320,
+              "decodes": 0
+            },
+            "expand": {
+              "handlerMs": 0.10000000009313226,
+              "initialLayoutMs": 0.8000000000465661,
+              "readyMs": 14.199999999953434,
+              "longTasksMs": [],
+              "reads": 0,
+              "decodes": 0
+            },
+            "folder": {
+              "handlerMs": 4.900000000139698,
+              "initialLayoutMs": 5,
+              "readyMs": 5,
+              "longTasksMs": [],
+              "reads": 0,
+              "decodes": 0
+            },
+            "history": {
+              "handlerMs": 18.300000000046566,
+              "initialLayoutMs": 18.300000000046566,
+              "readyMs": 18.300000000046566,
+              "longTasksMs": [],
+              "reads": 1320,
+              "decodes": 0
+            },
+            "closedHeap": {
+              "usedSize": 2652016,
+              "backingStorageSize": 17598244
+            },
+            "reopen": {
+              "handlerMs": 3,
+              "initialLayoutMs": 3.300000000046566,
+              "readyMs": 135.89999999990687,
+              "longTasksMs": [],
+              "reads": 2640,
+              "decodes": 1320
+            }
+          },
+          {
+            "beforeHeap": {
+              "usedSize": 18919136,
+              "backingStorageSize": 797447
+            },
+            "open": {
+              "handlerMs": 6.5,
+              "initialLayoutMs": 6.699999999953434,
+              "readyMs": 139.10000000009313,
+              "longTasksMs": [],
+              "reads": 2640,
+              "decodes": 1320
+            },
+            "openHeap": {
+              "usedSize": 22349116,
+              "backingStorageSize": 17594919
+            },
+            "refresh": {
+              "handlerMs": 5.5,
+              "initialLayoutMs": 6.199999999953434,
+              "readyMs": 6.199999999953434,
+              "longTasksMs": [],
+              "reads": 1320,
+              "decodes": 0
+            },
+            "expand": {
+              "handlerMs": 0.10000000009313226,
+              "initialLayoutMs": 0.8000000000465661,
+              "readyMs": 14.5,
+              "longTasksMs": [],
+              "reads": 0,
+              "decodes": 0
+            },
+            "folder": {
+              "handlerMs": 4.800000000046566,
+              "initialLayoutMs": 4.800000000046566,
+              "readyMs": 4.800000000046566,
+              "longTasksMs": [],
+              "reads": 0,
+              "decodes": 0
+            },
+            "history": {
+              "handlerMs": 16.899999999906868,
+              "initialLayoutMs": 16.899999999906868,
+              "readyMs": 16.899999999906868,
+              "longTasksMs": [],
+              "reads": 1320,
+              "decodes": 0
+            },
+            "closedHeap": {
+              "usedSize": 2651916,
+              "backingStorageSize": 17598244
+            },
+            "reopen": {
+              "handlerMs": 3,
+              "initialLayoutMs": 3.1000000000931323,
+              "readyMs": 131.60000000009313,
+              "longTasksMs": [],
+              "reads": 2640,
+              "decodes": 1320
+            }
+          },
+          {
+            "beforeHeap": {
+              "usedSize": 18919136,
+              "backingStorageSize": 797447
+            },
+            "open": {
+              "handlerMs": 6.5,
+              "initialLayoutMs": 6.699999999953434,
+              "readyMs": 155.19999999995343,
+              "longTasksMs": [],
+              "reads": 2640,
+              "decodes": 1320
+            },
+            "openHeap": {
+              "usedSize": 22348412,
+              "backingStorageSize": 17594919
+            },
+            "refresh": {
+              "handlerMs": 8.199999999953434,
+              "initialLayoutMs": 9.099999999860302,
+              "readyMs": 9.199999999953434,
+              "longTasksMs": [],
+              "reads": 1320,
+              "decodes": 0
+            },
+            "expand": {
+              "handlerMs": 0.10000000009313226,
+              "initialLayoutMs": 0.8999999999068677,
+              "readyMs": 16.600000000093132,
+              "longTasksMs": [],
+              "reads": 0,
+              "decodes": 0
+            },
+            "folder": {
+              "handlerMs": 5.300000000046566,
+              "initialLayoutMs": 5.300000000046566,
+              "readyMs": 5.300000000046566,
+              "longTasksMs": [],
+              "reads": 0,
+              "decodes": 0
+            },
+            "history": {
+              "handlerMs": 21.600000000093132,
+              "initialLayoutMs": 21.600000000093132,
+              "readyMs": 21.600000000093132,
+              "longTasksMs": [],
+              "reads": 1320,
+              "decodes": 0
+            },
+            "closedHeap": {
+              "usedSize": 2651924,
+              "backingStorageSize": 17598244
+            },
+            "reopen": {
+              "handlerMs": 3.3999999999068677,
+              "initialLayoutMs": 3.5,
+              "readyMs": 136.30000000004657,
+              "longTasksMs": [],
+              "reads": 2640,
+              "decodes": 1320
+            }
+          }
+        ],
+        "version": "3.36.0-beta.1",
+        "recordings": 1320,
+        "samplesPerRecording": 214,
+        "bytes": 16772130
+      }
+    ]
+  },
+  {
+    "chromium": "151.0.7922.34",
+    "cpuThrottle": 4,
+    "rounds": 5,
+    "models": 100,
+    "builds": [
+      {
+        "sha256": "0c3cf77569671d02e075958c9f649fd0295ea3402d727ffa41f3f745d0c6fbdc",
+        "measurements": [
+          {
+            "beforeHeap": {
+              "usedSize": 18908812,
+              "backingStorageSize": 794091
+            },
+            "open": {
+              "handlerMs": 929.8000000000466,
+              "initialLayoutMs": 929.8000000000466,
+              "readyMs": 929.8999999999069,
+              "longTasksMs": [
+                939
+              ],
+              "reads": 1320,
+              "decodes": 1320
+            },
+            "openHeap": {
+              "usedSize": 20915460,
+              "backingStorageSize": 17583814
+            },
+            "refresh": {
+              "handlerMs": 534.8999999999069,
+              "initialLayoutMs": 539.1999999999534,
+              "readyMs": 539.1999999999534,
+              "longTasksMs": [
+                544
+              ],
+              "reads": 1320,
+              "decodes": 820
+            },
+            "expand": {
+              "handlerMs": 0.6000000000931323,
+              "initialLayoutMs": 20.100000000093132,
+              "readyMs": 20.100000000093132,
+              "longTasksMs": [],
+              "reads": 0,
+              "decodes": 0
+            },
+            "folder": {
+              "handlerMs": 23.5,
+              "initialLayoutMs": 23.5,
+              "readyMs": 23.5,
+              "longTasksMs": [],
+              "reads": 0,
+              "decodes": 0
+            },
+            "history": {
+              "handlerMs": 881.6999999999534,
+              "initialLayoutMs": 881.6999999999534,
+              "readyMs": 881.6999999999534,
+              "longTasksMs": [
+                882
+              ],
+              "reads": 2640,
+              "decodes": 1640
+            },
+            "closedHeap": {
+              "usedSize": 2684356,
+              "backingStorageSize": 17585487
+            },
+            "reopen": {
+              "handlerMs": 904,
+              "initialLayoutMs": 904,
+              "readyMs": 904,
+              "longTasksMs": [
+                907
+              ],
+              "reads": 1320,
+              "decodes": 1320
+            }
+          },
+          {
+            "beforeHeap": {
+              "usedSize": 18908092,
+              "backingStorageSize": 794077
+            },
+            "open": {
+              "handlerMs": 974.1999999999534,
+              "initialLayoutMs": 974.3999999999069,
+              "readyMs": 974.3999999999069,
+              "longTasksMs": [
+                983
+              ],
+              "reads": 1320,
+              "decodes": 1320
+            },
+            "openHeap": {
+              "usedSize": 20915412,
+              "backingStorageSize": 17583814
+            },
+            "refresh": {
+              "handlerMs": 499.30000000004657,
+              "initialLayoutMs": 504.20000000018626,
+              "readyMs": 504.20000000018626,
+              "longTasksMs": [
+                508
+              ],
+              "reads": 1320,
+              "decodes": 820
+            },
+            "expand": {
+              "handlerMs": 1.0999999998603016,
+              "initialLayoutMs": 19.799999999813735,
+              "readyMs": 19.799999999813735,
+              "longTasksMs": [],
+              "reads": 0,
+              "decodes": 0
+            },
+            "folder": {
+              "handlerMs": 21.5,
+              "initialLayoutMs": 21.5,
+              "readyMs": 21.5,
+              "longTasksMs": [],
+              "reads": 0,
+              "decodes": 0
+            },
+            "history": {
+              "handlerMs": 894.4000000001397,
+              "initialLayoutMs": 894.4000000001397,
+              "readyMs": 894.4000000001397,
+              "longTasksMs": [
+                896
+              ],
+              "reads": 2640,
+              "decodes": 1640
+            },
+            "closedHeap": {
+              "usedSize": 2684460,
+              "backingStorageSize": 17585487
+            },
+            "reopen": {
+              "handlerMs": 789.3999999999069,
+              "initialLayoutMs": 789.3999999999069,
+              "readyMs": 789.3999999999069,
+              "longTasksMs": [
+                791
+              ],
+              "reads": 1320,
+              "decodes": 1320
+            }
+          },
+          {
+            "beforeHeap": {
+              "usedSize": 18908896,
+              "backingStorageSize": 794091
+            },
+            "open": {
+              "handlerMs": 1033.3000000000466,
+              "initialLayoutMs": 1033.3000000000466,
+              "readyMs": 1033.3000000000466,
+              "longTasksMs": [
+                1041
+              ],
+              "reads": 1320,
+              "decodes": 1320
+            },
+            "openHeap": {
+              "usedSize": 20912804,
+              "backingStorageSize": 17583814
+            },
+            "refresh": {
+              "handlerMs": 528.1000000000931,
+              "initialLayoutMs": 533.9000000001397,
+              "readyMs": 533.9000000001397,
+              "longTasksMs": [
+                537
+              ],
+              "reads": 1320,
+              "decodes": 820
+            },
+            "expand": {
+              "handlerMs": 0.9000000001396984,
+              "initialLayoutMs": 23.4000000001397,
+              "readyMs": 23.4000000001397,
+              "longTasksMs": [],
+              "reads": 0,
+              "decodes": 0
+            },
+            "folder": {
+              "handlerMs": 20.600000000093132,
+              "initialLayoutMs": 20.600000000093132,
+              "readyMs": 20.600000000093132,
+              "longTasksMs": [],
+              "reads": 0,
+              "decodes": 0
+            },
+            "history": {
+              "handlerMs": 1050.5999999998603,
+              "initialLayoutMs": 1050.5999999998603,
+              "readyMs": 1050.5999999998603,
+              "longTasksMs": [
+                1052
+              ],
+              "reads": 2640,
+              "decodes": 1640
+            },
+            "closedHeap": {
+              "usedSize": 2684504,
+              "backingStorageSize": 17585487
+            },
+            "reopen": {
+              "handlerMs": 746.2999999998137,
+              "initialLayoutMs": 746.2999999998137,
+              "readyMs": 746.2999999998137,
+              "longTasksMs": [
+                749
+              ],
+              "reads": 1320,
+              "decodes": 1320
+            }
+          },
+          {
+            "beforeHeap": {
+              "usedSize": 18908812,
+              "backingStorageSize": 794091
+            },
+            "open": {
+              "handlerMs": 993.5999999998603,
+              "initialLayoutMs": 994.3999999999069,
+              "readyMs": 994.3999999999069,
+              "longTasksMs": [
+                1002
+              ],
+              "reads": 1320,
+              "decodes": 1320
+            },
+            "openHeap": {
+              "usedSize": 20912436,
+              "backingStorageSize": 17583814
+            },
+            "refresh": {
+              "handlerMs": 477.69999999995343,
+              "initialLayoutMs": 482.89999999990687,
+              "readyMs": 482.89999999990687,
+              "longTasksMs": [
+                486
+              ],
+              "reads": 1320,
+              "decodes": 820
+            },
+            "expand": {
+              "handlerMs": 0.10000000009313226,
+              "initialLayoutMs": 19.100000000093132,
+              "readyMs": 19.100000000093132,
+              "longTasksMs": [],
+              "reads": 0,
+              "decodes": 0
+            },
+            "folder": {
+              "handlerMs": 19.5,
+              "initialLayoutMs": 19.600000000093132,
+              "readyMs": 19.600000000093132,
+              "longTasksMs": [],
+              "reads": 0,
+              "decodes": 0
+            },
+            "history": {
+              "handlerMs": 1114.0999999998603,
+              "initialLayoutMs": 1114.0999999998603,
+              "readyMs": 1114.0999999998603,
+              "longTasksMs": [
+                1115
+              ],
+              "reads": 2640,
+              "decodes": 1640
+            },
+            "closedHeap": {
+              "usedSize": 2684920,
+              "backingStorageSize": 17585487
+            },
+            "reopen": {
+              "handlerMs": 843.7999999998137,
+              "initialLayoutMs": 843.7999999998137,
+              "readyMs": 843.7999999998137,
+              "longTasksMs": [
+                846
+              ],
+              "reads": 1320,
+              "decodes": 1320
+            }
+          },
+          {
+            "beforeHeap": {
+              "usedSize": 18908896,
+              "backingStorageSize": 794091
+            },
+            "open": {
+              "handlerMs": 966.6999999999534,
+              "initialLayoutMs": 966.6999999999534,
+              "readyMs": 966.6999999999534,
+              "longTasksMs": [
+                974
+              ],
+              "reads": 1320,
+              "decodes": 1320
+            },
+            "openHeap": {
+              "usedSize": 20915684,
+              "backingStorageSize": 17583814
+            },
+            "refresh": {
+              "handlerMs": 538.9000000001397,
+              "initialLayoutMs": 544.3000000000466,
+              "readyMs": 544.3000000000466,
+              "longTasksMs": [
+                548
+              ],
+              "reads": 1320,
+              "decodes": 820
+            },
+            "expand": {
+              "handlerMs": 0.6000000000931323,
+              "initialLayoutMs": 22,
+              "readyMs": 22,
+              "longTasksMs": [],
+              "reads": 0,
+              "decodes": 0
+            },
+            "folder": {
+              "handlerMs": 21.800000000046566,
+              "initialLayoutMs": 21.800000000046566,
+              "readyMs": 21.800000000046566,
+              "longTasksMs": [],
+              "reads": 0,
+              "decodes": 0
+            },
+            "history": {
+              "handlerMs": 981.1999999999534,
+              "initialLayoutMs": 981.1999999999534,
+              "readyMs": 981.1999999999534,
+              "longTasksMs": [
+                982
+              ],
+              "reads": 2640,
+              "decodes": 1640
+            },
+            "closedHeap": {
+              "usedSize": 2684484,
+              "backingStorageSize": 17585487
+            },
+            "reopen": {
+              "handlerMs": 722.5999999998603,
+              "initialLayoutMs": 722.5999999998603,
+              "readyMs": 722.5999999998603,
+              "longTasksMs": [
+                726
+              ],
+              "reads": 1320,
+              "decodes": 1320
+            }
+          }
+        ],
+        "version": "3.35.0",
+        "recordings": 1320,
+        "samplesPerRecording": 214,
+        "bytes": 16762890
+      },
+      {
+        "sha256": "e1e316c285a3cecaebef6eb7af3d5bde746030d7da7df029245c33bc0ff9ae90",
+        "measurements": [
+          {
+            "beforeHeap": {
+              "usedSize": 18919856,
+              "backingStorageSize": 797461
+            },
+            "open": {
+              "handlerMs": 33.39999999990687,
+              "initialLayoutMs": 35.10000000009313,
+              "readyMs": 728.3999999999069,
+              "longTasksMs": [
+                69
+              ],
+              "reads": 2640,
+              "decodes": 1320
+            },
+            "openHeap": {
+              "usedSize": 22352368,
+              "backingStorageSize": 17594919
+            },
+            "refresh": {
+              "handlerMs": 38.199999999953434,
+              "initialLayoutMs": 42.60000000009313,
+              "readyMs": 42.60000000009313,
+              "longTasksMs": [],
+              "reads": 1320,
+              "decodes": 0
+            },
+            "expand": {
+              "handlerMs": 0.19999999995343387,
+              "initialLayoutMs": 3.199999999953434,
+              "readyMs": 67.5999999998603,
+              "longTasksMs": [
+                64
+              ],
+              "reads": 0,
+              "decodes": 0
+            },
+            "folder": {
+              "handlerMs": 32.5999999998603,
+              "initialLayoutMs": 32.5999999998603,
+              "readyMs": 32.5999999998603,
+              "longTasksMs": [],
+              "reads": 0,
+              "decodes": 0
+            },
+            "history": {
+              "handlerMs": 105.89999999990687,
+              "initialLayoutMs": 105.89999999990687,
+              "readyMs": 105.89999999990687,
+              "longTasksMs": [
+                107
+              ],
+              "reads": 1320,
+              "decodes": 0
+            },
+            "closedHeap": {
+              "usedSize": 2656088,
+              "backingStorageSize": 17598244
+            },
+            "reopen": {
+              "handlerMs": 17.600000000093132,
+              "initialLayoutMs": 17.800000000046566,
+              "readyMs": 634.3000000000466,
+              "longTasksMs": [
+                50
+              ],
+              "reads": 2640,
+              "decodes": 1320
+            }
+          },
+          {
+            "beforeHeap": {
+              "usedSize": 18919052,
+              "backingStorageSize": 797447
+            },
+            "open": {
+              "handlerMs": 49.89999999990687,
+              "initialLayoutMs": 51.699999999953434,
+              "readyMs": 821.8000000000466,
+              "longTasksMs": [
+                61,
+                76
+              ],
+              "reads": 2640,
+              "decodes": 1320
+            },
+            "openHeap": {
+              "usedSize": 22352236,
+              "backingStorageSize": 17594919
+            },
+            "refresh": {
+              "handlerMs": 38.200000000186265,
+              "initialLayoutMs": 42.200000000186265,
+              "readyMs": 42.200000000186265,
+              "longTasksMs": [],
+              "reads": 1320,
+              "decodes": 0
+            },
+            "expand": {
+              "handlerMs": 0.8000000000465661,
+              "initialLayoutMs": 3.7000000001862645,
+              "readyMs": 71.5,
+              "longTasksMs": [
+                67
+              ],
+              "reads": 0,
+              "decodes": 0
+            },
+            "folder": {
+              "handlerMs": 26.799999999813735,
+              "initialLayoutMs": 26.799999999813735,
+              "readyMs": 26.799999999813735,
+              "longTasksMs": [],
+              "reads": 0,
+              "decodes": 0
+            },
+            "history": {
+              "handlerMs": 86,
+              "initialLayoutMs": 86,
+              "readyMs": 86,
+              "longTasksMs": [
+                88
+              ],
+              "reads": 1320,
+              "decodes": 0
+            },
+            "closedHeap": {
+              "usedSize": 2655872,
+              "backingStorageSize": 17598244
+            },
+            "reopen": {
+              "handlerMs": 14.5,
+              "initialLayoutMs": 15.699999999953434,
+              "readyMs": 720.3000000000466,
+              "longTasksMs": [
+                52
+              ],
+              "reads": 2640,
+              "decodes": 1320
+            }
+          },
+          {
+            "beforeHeap": {
+              "usedSize": 18919856,
+              "backingStorageSize": 797461
+            },
+            "open": {
+              "handlerMs": 38.300000000046566,
+              "initialLayoutMs": 39.39999999990687,
+              "readyMs": 839,
+              "longTasksMs": [
+                78
+              ],
+              "reads": 2640,
+              "decodes": 1320
+            },
+            "openHeap": {
+              "usedSize": 22353600,
+              "backingStorageSize": 17594919
+            },
+            "refresh": {
+              "handlerMs": 44.60000000009313,
+              "initialLayoutMs": 49,
+              "readyMs": 49,
+              "longTasksMs": [
+                52
+              ],
+              "reads": 1320,
+              "decodes": 0
+            },
+            "expand": {
+              "handlerMs": 0.10000000009313226,
+              "initialLayoutMs": 4.699999999953434,
+              "readyMs": 75.4000000001397,
+              "longTasksMs": [
+                70
+              ],
+              "reads": 0,
+              "decodes": 0
+            },
+            "folder": {
+              "handlerMs": 23.5,
+              "initialLayoutMs": 23.5,
+              "readyMs": 23.5,
+              "longTasksMs": [],
+              "reads": 0,
+              "decodes": 0
+            },
+            "history": {
+              "handlerMs": 93,
+              "initialLayoutMs": 93,
+              "readyMs": 93,
+              "longTasksMs": [
+                94
+              ],
+              "reads": 1320,
+              "decodes": 0
+            },
+            "closedHeap": {
+              "usedSize": 2656096,
+              "backingStorageSize": 17598244
+            },
+            "reopen": {
+              "handlerMs": 13.699999999953434,
+              "initialLayoutMs": 13.799999999813735,
+              "readyMs": 647.7999999998137,
+              "longTasksMs": [
+                51
+              ],
+              "reads": 2640,
+              "decodes": 1320
+            }
+          },
+          {
+            "beforeHeap": {
+              "usedSize": 18919856,
+              "backingStorageSize": 797461
+            },
+            "open": {
+              "handlerMs": 32.199999999953434,
+              "initialLayoutMs": 34.299999999813735,
+              "readyMs": 704.5999999998603,
+              "longTasksMs": [
+                67
+              ],
+              "reads": 2640,
+              "decodes": 1320
+            },
+            "openHeap": {
+              "usedSize": 22353428,
+              "backingStorageSize": 17594919
+            },
+            "refresh": {
+              "handlerMs": 28.199999999953434,
+              "initialLayoutMs": 31.699999999953434,
+              "readyMs": 31.699999999953434,
+              "longTasksMs": [],
+              "reads": 1320,
+              "decodes": 0
+            },
+            "expand": {
+              "handlerMs": 0.8000000000465661,
+              "initialLayoutMs": 3.2000000001862645,
+              "readyMs": 62.300000000046566,
+              "longTasksMs": [
+                55
+              ],
+              "reads": 0,
+              "decodes": 0
+            },
+            "folder": {
+              "handlerMs": 26.199999999953434,
+              "initialLayoutMs": 26.199999999953434,
+              "readyMs": 26.199999999953434,
+              "longTasksMs": [],
+              "reads": 0,
+              "decodes": 0
+            },
+            "history": {
+              "handlerMs": 81.89999999990687,
+              "initialLayoutMs": 81.89999999990687,
+              "readyMs": 81.89999999990687,
+              "longTasksMs": [
+                83
+              ],
+              "reads": 1320,
+              "decodes": 0
+            },
+            "closedHeap": {
+              "usedSize": 2655868,
+              "backingStorageSize": 17598244
+            },
+            "reopen": {
+              "handlerMs": 16.300000000046566,
+              "initialLayoutMs": 16.5,
+              "readyMs": 658.8000000000466,
+              "longTasksMs": [],
+              "reads": 2640,
+              "decodes": 1320
+            }
+          },
+          {
+            "beforeHeap": {
+              "usedSize": 18919688,
+              "backingStorageSize": 797461
+            },
+            "open": {
+              "handlerMs": 34.60000000009313,
+              "initialLayoutMs": 36,
+              "readyMs": 705.4000000001397,
+              "longTasksMs": [
+                68
+              ],
+              "reads": 2640,
+              "decodes": 1320
+            },
+            "openHeap": {
+              "usedSize": 22353116,
+              "backingStorageSize": 17594919
+            },
+            "refresh": {
+              "handlerMs": 27.300000000046566,
+              "initialLayoutMs": 31.100000000093132,
+              "readyMs": 31.100000000093132,
+              "longTasksMs": [],
+              "reads": 1320,
+              "decodes": 0
+            },
+            "expand": {
+              "handlerMs": 0.9000000001396984,
+              "initialLayoutMs": 3.4000000001396984,
+              "readyMs": 74.69999999995343,
+              "longTasksMs": [
+                68
+              ],
+              "reads": 0,
+              "decodes": 0
+            },
+            "folder": {
+              "handlerMs": 26.899999999906868,
+              "initialLayoutMs": 26.899999999906868,
+              "readyMs": 26.899999999906868,
+              "longTasksMs": [],
+              "reads": 0,
+              "decodes": 0
+            },
+            "history": {
+              "handlerMs": 83.5,
+              "initialLayoutMs": 83.9000000001397,
+              "readyMs": 83.9000000001397,
+              "longTasksMs": [
+                87
+              ],
+              "reads": 1320,
+              "decodes": 0
+            },
+            "closedHeap": {
+              "usedSize": 2655976,
+              "backingStorageSize": 17598244
+            },
+            "reopen": {
+              "handlerMs": 13.599999999860302,
+              "initialLayoutMs": 13.800000000046566,
+              "readyMs": 735.6999999999534,
+              "longTasksMs": [
+                73
+              ],
+              "reads": 2640,
+              "decodes": 1320
+            }
+          }
+        ],
+        "version": "3.36.0-beta.1",
+        "recordings": 1320,
+        "samplesPerRecording": 214,
+        "bytes": 16772130
+      }
+    ]
+  }
+]

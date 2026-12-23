@@ -10,11 +10,12 @@ export function toolButton(parent, text, action, id) {
     if (id) button.id = id; return button;
 }
 
-export function recordingFilters(parent, entries, state, prefix, changed, organization = false) {
+export function recordingFilters(parent, entries, state, prefix, changed, modelNames = null) {
+    const organization = modelNames !== null;
     const controls = toolNode(parent, 'div', undefined, 'tools-filters');
     const modelRow = toolNode(controls, 'div', undefined, 'tools-model-filters');
     const label = toolNode(modelRow, 'label', 'Model ', 'tools-model-filter'), model = toolNode(label, 'select'); model.id = prefix + '-model';
-    const rooms = [...new Set(entries.map(entry => entry.archive.room.toLowerCase()))].sort();
+    const rooms = [...(modelNames || new Set(entries.map(entry => entry.archive.room.toLowerCase())))].sort();
     for (const [value, name] of [['', organization ? 'All models (folders)' : 'All models'], ...(organization ? [['*', 'All sessions']] : []), ...rooms.map(room => [room, room])]) {
         const option = toolNode(model, 'option', name); option.value = value;
     }

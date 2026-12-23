@@ -91,7 +91,8 @@ export function openSessionTools(focusTarget) {
     dialog.innerHTML = libraryShell();
     document.body.appendChild(dialog);
     let currentArchive = null, liveComparisonArchive = null, library = null, tab = 'library', fileRequest = 0, chartObserver = null;
-    const libraryReader = createLibraryReader();
+    const libraryReader = createLibraryReader({forView: true});
+    let opening = true, requestedTab = 'library';
     const modelHistoryReader = createModelHistoryReader();
     const modelCardReader = createModelCardReader();
     let historyLimit = Infinity, historySelected = '', compareAxis = 'elapsed';
@@ -120,7 +121,6 @@ export function openSessionTools(focusTarget) {
     let backgroundRoomDraft = '', detachBackgroundStatus = null, detachComparisonDismissals = null;
     const pendingBackgroundSelection = new Set();
     const followers = {summary: createAnalysisFollower(), compare: createAnalysisFollower(), history: createAnalysisFollower()};
-    try { currentArchive = captureSessionFile(); } catch (error) { /* Tools also work on directory pages. */ }
     const content = dialog.querySelector('#tools-content'), message = dialog.querySelector('#tools-message');
     const current = () => dialog.isConnected && dialog.open && origin === location.href && generation === runtime.initGuard;
     function tell(text, error = false) { message.textContent = text; message.style.color = error ? 'var(--panel-negative)' : 'var(--panel-positive)'; }
@@ -177,7 +177,16 @@ export function openSessionTools(focusTarget) {
             library.favoriteModels = models.favorites; library.automaticModels = models.automatic;
             library.favoriteError = migrationError || (models.errors.length ? 'Some model favorites could not be read. Refresh to retry; sessions remain available.' : '');
         } catch (error) { library.favoriteModels = new Set(); library.favoriteError = 'Model favorites could not be read. Refresh to retry; sessions remain available.'; }
-        library.entries = library.entries.map(entry => ({...entry, modelFavorite: library.favoriteModels.has(entry.archive.room.toLowerCase()), autoKeep: library.automaticModels?.has(entry.archive.room.toLowerCase()) || false}));
+        // Use the complete, deduplicated snapshot for shortcuts and counts.
+        // Search filters affect folder summaries, never the Compare action.
+        library.byRoom = new Map();
+        for (const entry of library.entries) {
+            const room = entry.archive.room.toLowerCase();
+            entry.modelFavorite = library.favoriteModels.has(room);
+            entry.autoKeep = library.automaticModels?.has(room) || false;
+            if (!library.byRoom.has(room)) library.byRoom.set(room, []);
+            library.byRoom.get(room).push(entry);
+        }
         // Existing snapshots can expose conflicting samples after concurrent
         // updates. Check only changed IDs and never keep a second Library.
         let snapshots;
@@ -196,6 +205,7 @@ export function openSessionTools(focusTarget) {
             if (summaryThresholdSource) summaryThresholdSource.id = remap(summaryThresholdSource.id);
             for (const saved of analysisStates.values()) saved.ids = saved.ids.map(remap);
         }
+        historyDiscovery = String(automaticLibraryStatus(getModelName()).savedAt || '');
         noteDrafts.reconcile(library.entries); updateDraftNotice();
         return library;
     }
@@ -295,7 +305,7 @@ export function openSessionTools(focusTarget) {
         if (!reason) {
             if (tab === 'history' && follower.enabled && !follower.identity) {
                 const saved = automaticLibraryStatus(context.room).savedAt;
-                if (saved && historyDiscovery !== String(saved)) { historyDiscovery = String(saved); readLibrary(); }
+                if (saved && historyDiscovery !== String(saved)) readLibrary();
             }
             const selected = new Set(tab === 'summary' ? [summaryPicker.id] : comparePicker.ids());
             const items = tab === 'history' ? followedEntries() : sourceOptions().filter(item => selected.has(item.id));
@@ -437,19 +447,23 @@ export function openSessionTools(focusTarget) {
                     'Favorite this model and confirm to automatically keep their live sessions.');
                 automatic.parentElement.querySelector('[data-auto-lock]').hidden = !preference.autoKeep;
             }
+            const recordings = library?.byRoom.get(room.toLowerCase()) || [];
             const compare = card.querySelector('#tools-compare-previous');
             if (compare) {
-                const previous = available ? previousModelSessionIds(library?.entries || [], {room, session: {
-                    sessionStartedAt: runtime.sessionStartedAt, history: {timestamps: history.timestamps}}}) : [];
-                compare.disabled = !available || !previous.length;
-                compare.title = !available ? 'Record a sample first.' : previous.length ?
-                    'Compare this live snapshot with ' + previous.length + ' earlier saved session(s) for ' + room + '.' :
+                const start = runtime.sessionStartedAt ?? history.timestamps[0];
+                let previous = 0;
+                if (available) for (const {archive: {session}} of recordings) {
+                    if ((session.sessionStartedAt ?? session.history.timestamps[0]) < start) previous++;
+                }
+                compare.disabled = !available || !previous;
+                compare.title = !available ? 'Record a sample first.' : previous ?
+                    'Compare this live snapshot with ' + previous + ' earlier saved session(s) for ' + room + '.' :
                     'Keep an earlier session for this model to compare with.';
             }
             const retry = card.querySelector('[data-card-retry]'); retry.hidden = replay || !status.error;
             const historyButton = card.querySelector('[data-card-history]');
             historyButton.disabled = room === 'unknown'; historyButton.parentElement.hidden = room === 'unknown';
-            const count = library?.entries.filter(entry => entry.archive.room.toLowerCase() === room.toLowerCase()).length || 0;
+            const count = recordings.length;
             historyButton.textContent = 'History · ' + count;
             historyButton.title = count + ' saved sessions for ' + room;
         }
@@ -474,7 +488,7 @@ export function openSessionTools(focusTarget) {
         currentButton(actions, 'Keep in Library', archive => {
             const result = keepSessionInLibrary(archive); libraryRoom = archive.room.toLowerCase();
             Object.assign(libraryFilters, {room: libraryRoom, query: '', from: '', to: '', favorites: false});
-            render('library', true); tell(result.added ? 'Session kept in the library.' : result.updated ? 'Library session updated; its name and notes were preserved.' : 'An equal or fuller session is already in the library.');
+            render('library', {revealSessions: true}); tell(result.added ? 'Session kept in the library.' : result.updated ? 'Library session updated; its name and notes were preserved.' : 'An equal or fuller session is already in the library.');
         }, 'tools-keep').className = 'tools-history-keep';
         if (replay) currentButton(actions, 'Save file', archive => downloadDataFile(archive, archiveName(archive)), 'tools-save-session');
         else {
@@ -545,15 +559,15 @@ export function openSessionTools(focusTarget) {
             try {dismissComparisonSources(inactiveBackgroundSources()); refreshBackgroundControls();}
             catch (error) {tell('Some entries could not be cleared: ' + error.message, true);}
         }, 'tools-clear-background-inactive').title = 'Hide old tracking entries without deleting saved sessions or recovery data.';
-        refreshBackgroundControls();
+        if (!allowStart) refreshBackgroundControls();
     }
     function backgroundSourcesForView() {
         const raw = readPersistentBackgroundComparisonSources().sources;
         const displayed = new Map(readLiveModelSources().sources.map(source => [source.id, source]));
         return raw.map(source => displayed.get(source.id) || source);
     }
-    function inactiveBackgroundSources() {
-        return backgroundSourcesForView().filter(source => ['stopped', 'stale'].includes(source.status) && !isComparisonDismissed(source));
+    function inactiveBackgroundSources(sources = backgroundSourcesForView()) {
+        return sources.filter(source => ['stopped', 'stale'].includes(source.status) && !isComparisonDismissed(source));
     }
     function refreshBackgroundControls() {
         const status = dialog.querySelector('#tools-background-status');
@@ -563,7 +577,7 @@ export function openSessionTools(focusTarget) {
             return !source || !isComparisonDismissed(source);
         });
         const clear = dialog.querySelector('#tools-clear-background-inactive');
-        if (clear) clear.disabled = !inactiveBackgroundSources().length;
+        if (clear) clear.disabled = !inactiveBackgroundSources(sources).length;
         status.hidden = !states.length;
         const visible = new Set(states.map(state => state.room));
         for (const row of Array.from(status.children)) if (!visible.has(row.dataset.backgroundRoom)) row.remove();
@@ -613,7 +627,7 @@ export function openSessionTools(focusTarget) {
         liveComparisonArchive = snapshot; followers.compare.reset();
         comparePicker.select(['live', ...ids]);
         Object.assign(comparePicker.filters, {room: snapshot.room.toLowerCase(), query: '', from: '', to: ''});
-        pickerOpen.compare = false; compareMode = 'saved'; render('compare');
+        pickerOpen.compare = false; compareMode = 'saved'; render('compare', {freshLibrary: state});
         (dialog.querySelector('#tools-analysis-chart') || dialog.querySelector('#tools-session-picker > summary'))?.focus();
     }
     function openSavedComparison() {
@@ -634,7 +648,7 @@ export function openSessionTools(focusTarget) {
         followers.compare.reset(); selectionPage = reportPage = 0;
         comparePicker.select([id, ...ids]);
         Object.assign(comparePicker.filters, {room: snapshot?.room.toLowerCase() || (pageRoom === 'unknown' ? '' : pageRoom.toLowerCase()), query: '', from: '', to: ''});
-        pickerOpen.compare = !ids.length; compareMode = 'saved'; render('compare');
+        pickerOpen.compare = !ids.length; compareMode = 'saved'; render('compare', {freshLibrary: state});
         if (!snapshot) tell('Choose a model or session first. Saved sessions compares that model with its earlier saved sessions.');
         else if (!ids.length) tell('No earlier saved sessions for ' + snapshot.room + '. Keep an earlier session for this model to compare with.');
     }
@@ -648,12 +662,13 @@ export function openSessionTools(focusTarget) {
         dialog.querySelector('#tools-recent-comparison')?.scrollIntoView({block: 'nearest'});
     }
     function openHistory(room) {
-        readLibrary();
-        libraryRoom = room; render('history'); dialog.querySelector('#tools-history-back').focus();
+        const freshLibrary = readLibrary();
+        libraryRoom = room; render('history', {freshLibrary}); dialog.querySelector('#tools-history-back').focus();
     }
     function renderLibrary() {
         const state = readLibrary();
-        currentCard(); currentCard(true); observedSignature = ''; refreshCurrent(); updateSessionToolsStatus();
+        // updateSessionToolsStatus also refreshes the current and Replay cards.
+        currentCard(); currentCard(true); observedSignature = ''; updateSessionToolsStatus();
         let limits = null, capacityError = '';
         try { limits = readLibraryLimits(); } catch (error) { capacityError = error.message; }
         const checkpoint = automaticLibraryStatus(getModelName());
@@ -671,12 +686,11 @@ export function openSessionTools(focusTarget) {
         });
         if (state.favoriteError) node(content, 'p', state.favoriteError, 'tools-muted');
         libraryFilters.room = libraryRoom || '';
-        if (libraryRoom && libraryRoom !== '*' && !state.entries.some(entry => entry.archive.room.toLowerCase() === libraryRoom)) libraryFilters.room = libraryRoom = '';
+        if (libraryRoom && libraryRoom !== '*' && !state.byRoom.has(libraryRoom)) libraryFilters.room = libraryRoom = '';
         const callbacks = {
             cardSummary: entries => modelCardReader.read(entries),
-            modelComparisonIds: room => latestModelSessionIds(state.entries, room),
             compareModel: room => {
-                const ids = latestModelSessionIds(state.entries, room);
+                const ids = latestModelSessionIds(state.byRoom.get(room) || [], room);
                 if (ids.length < 2) return;
                 comparePicker.select(ids);
                 Object.assign(comparePicker.filters, {room, query: '', from: '', to: ''});
@@ -707,7 +721,7 @@ export function openSessionTools(focusTarget) {
             rename: entry => { const title = window.prompt('Session title (up to 80 characters):', entry.title); if (title !== null) { renameLibrarySession(entry.id, title); render('library'); } },
             delete: entry => { if (confirm('Delete this library session: ' + (entry.title || entry.archive.room) + '?\n\nLive tracking, ATH and downloaded files are unchanged.')) { removeLibrarySession(entry.id); render('library'); tell('Library session deleted.'); } }
         };
-        renderLibraryBrowser(content, state.entries, libraryFilters, librarySelection, Object.fromEntries(Object.entries(callbacks).map(([key, fn]) => [key, action(fn)])), libraryDisclosures);
+        renderLibraryBrowser(content, state, libraryFilters, librarySelection, Object.fromEntries(Object.entries(callbacks).map(([key, fn]) => [key, action(fn)])), libraryDisclosures);
         if (state.damaged.length) {
             node(content, 'p', state.damaged.length + ' unreadable library record(s) were retained.', 'tools-muted');
             if (state.unavailable.length) node(content, 'p', 'Some records could not be read. The displayed storage size excludes them; saving new sessions waits until they can be read.', 'tools-muted');
@@ -732,7 +746,7 @@ export function openSessionTools(focusTarget) {
             const rooms = new Set(bundle.library.map(entry => entry.archive.room.toLowerCase()));
             libraryRoom = rooms.size === 1 ? [...rooms][0] : '*';
             Object.assign(libraryFilters, {room: libraryRoom, query: '', from: '', to: '', favorites: false});
-            render('library', true); tell('Imported: ' + result.recordings + ' new, ' + result.updatedRecordings + ' updated, ' + result.favoriteModels + ' favorite models added; existing sessions and model choices were preserved.');
+            render('library', {revealSessions: true}); tell('Imported: ' + result.recordings + ' new, ' + result.updatedRecordings + ' updated, ' + result.favoriteModels + ' favorite models added; existing sessions and model choices were preserved.');
         }, true), 'tools-import-session').title = 'Import session files or Library bundles. Imported favorites need confirmation before automatic keeping.';
         button(actions, 'Refresh', () => render('library'), 'tools-refresh-library').title = 'Refresh list from this browser';
     }
@@ -878,7 +892,7 @@ export function openSessionTools(focusTarget) {
         if (!library) readLibrary();
         const heading = node(content, 'div', undefined, 'tools-actions');
         button(heading, '‹ Sessions', () => {
-            render('library', true); (dialog.querySelector('#tools-model-history') || dialog.querySelector('#tools-sessions-book-toggle')).focus();
+            render('library', {revealSessions: true}); (dialog.querySelector('#tools-model-history') || dialog.querySelector('#tools-sessions-book-toggle')).focus();
         }, 'tools-history-back');
         node(heading, 'h3', 'Model history · ' + libraryRoom);
         const controls = node(content, 'div', undefined, 'tools-actions');
@@ -1133,7 +1147,14 @@ export function openSessionTools(focusTarget) {
             }, 'tools-backup-restore');
         }
     }
-    function render(next, revealSessions = false) {
+    function markTab(next) {
+        const active = next === 'history' || next === 'drafts' ? 'library' : next;
+        dialog.querySelectorAll('[data-tools-tab]').forEach(button => button.setAttribute('aria-pressed', String(button.dataset.toolsTab === active)));
+    }
+    function render(next, {revealSessions = false, freshLibrary = null} = {}) {
+        // Let a user choose a destination during loading without starting
+        // another read or letting the initial view overwrite that choice.
+        if (opening) { requestedTab = next; markTab(next); return; }
         if (recentView) { recentView.dispose(); recentView = null; }
         if (liveModelsView) { liveModelsView.dispose(); liveModelsView = null; }
         refreshCapacity = null; historyView = null; followControls = null;
@@ -1148,12 +1169,14 @@ export function openSessionTools(focusTarget) {
         if (existingPicker) pickerOpen[tab] = existingPicker.open;
         if (analysisView) analysisStates.set(tab, {...analysisSources, state: analysisView.capture()});
         analysisView = null; analysisSources = null; analysisOutput = null; analysisReports = null;
-        if (next !== tab) library = null;
+        // A shortcut can already have read storage to choose the sessions.
+        // Reuse only that same click's snapshot when changing tabs.
+        if (next !== tab) library = freshLibrary;
         tab = next; fileRequest++; chartDraw = null;
         if (chartDispose) { chartDispose(); chartDispose = null; }
         if (chartObserver) { chartObserver.disconnect(); chartObserver = null; }
         content.replaceChildren(); message.textContent = '';
-        dialog.querySelectorAll('[data-tools-tab]').forEach(button => button.setAttribute('aria-pressed', String(button.dataset.toolsTab === (tab === 'history' || tab === 'drafts' ? 'library' : tab))));
+        markTab(tab);
         try {
             if (tab === 'library') renderLibrary(); else if (tab === 'drafts') renderDrafts(); else if (tab === 'history') renderHistory(); else if (tab === 'backup') renderBackup(); else renderAnalysis(tab === 'compare');
             if ((tab === 'summary' || tab === 'compare' || tab === 'history') && analysisPreferenceError) tell(analysisPreferenceError, true);
@@ -1170,6 +1193,7 @@ export function openSessionTools(focusTarget) {
         }
     }
     function close() {
+        opening = false;
         if (detachComparisonDismissals) {detachComparisonDismissals(); detachComparisonDismissals = null;}
         if (detachBackgroundStatus) {detachBackgroundStatus(); detachBackgroundStatus = null;}
         if (compactView) {compactView.dispose(); compactView = null;}
@@ -1198,7 +1222,10 @@ export function openSessionTools(focusTarget) {
         if (event.key === 'Escape' && !event.defaultPrevented) { event.preventDefault(); close(); }
     }
     closeSessionTools = close;
-    refreshSessionTools = reload => { if (reload && tab === 'library') render('library'); else refreshCurrent(); };
+    refreshSessionTools = reload => {
+        if (opening) return;
+        if (reload && tab === 'library') render('library'); else refreshCurrent();
+    };
     document.addEventListener('keydown', escape);
     dialog.querySelector('#btn-cancel-gif').onclick = cancelGifExport;
     for (const id of ['btn-control-library', 'btn-playback-library']) {
@@ -1239,5 +1266,34 @@ export function openSessionTools(focusTarget) {
         if (liveModelsView) liveModelsView.refresh();
     });
     detachComparisonDismissals = subscribeComparisonDismissals(() => {if (current()) refreshBackgroundControls();});
-    render('library'); dialog.querySelector('#tools-close').focus();
+    async function loadRecordings() {
+        const active = () => opening && current();
+        markTab(requestedTab);
+        content.setAttribute('aria-busy', 'true');
+        tell('Loading saved sessions…');
+        const progress = node(content, 'progress');
+        progress.setAttribute('aria-label', 'Loading saved sessions');
+        try {
+            await libraryReader.prepareOpening(active, (done, total) => {
+                progress.max = total; progress.value = done;
+            });
+        } catch (error) {
+            if (!active()) return;
+            libraryReader.clear(); content.replaceChildren();
+            tell('Unable to load saved sessions. ' + error.message, true);
+            button(content, 'Retry', () => { content.replaceChildren(); loadRecordings(); }, 'tools-retry-loading');
+            return;
+        } finally {
+            content.removeAttribute('aria-busy');
+            // A URL can change and return between the room monitor's polls.
+            // Dispose only this dialog, never a replacement opened since.
+            if (opening && !current() && closeSessionTools === close) close();
+        }
+        if (!active()) return;
+        opening = false;
+        if (requestedTab !== 'library') refreshCurrent();
+        render(requestedTab);
+    }
+    dialog.querySelector('#tools-close').focus();
+    void loadRecordings();
 }

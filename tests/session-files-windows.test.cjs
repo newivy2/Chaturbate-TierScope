@@ -43,6 +43,40 @@ test('unknown file fields and obsolete username collections are discarded withou
  assert.throws(()=>f.validateSessionFile({...archive,room:'<img src=x onerror=alert(1)>'}));
 });
 
+test('session validation reads a tier once for both counts and peaks, then copies it for file isolation',()=>{
+ const h=populated(),f=h.api.__files,archive=clean(f.captureSessionFile());
+ const series=archive.session.history.red,peak=series[1];
+ let reads=0;
+ Object.defineProperty(series,1,{get(){reads++;return peak;}});
+ h.t.validateStoredSession(archive.session);
+ assert.equal(reads,1,'stored values and highs share one pass');
+ reads=0;
+ const copy=f.validateSessionFile(archive);
+ assert.equal(reads,2,'only validation and the independent history copy read this tier');
+ series[0]=0;
+ assert.equal(copy.session.history.red[0],3);
+ archive.session.sessionHighs.red.value=4;
+ assert.throws(()=>f.validateSessionFile(archive),/below retained history/,'middle samples count toward the peak');
+});
+
+test('storage retains fractional legacy counts while session files require whole counts and safe totals',()=>{
+ const h=populated(),f=h.api.__files,archive=clean(f.captureSessionFile());
+ const {history,sessionHighs}=archive.session;
+ history.red[0]=1.5;
+ assert.doesNotThrow(()=>h.t.validateStoredSession(archive.session));
+ assert.throws(()=>f.validateSessionFile(archive),/whole numbers/);
+ history.red[0]=3;
+ sessionHighs.red.value=5.5;
+ assert.doesNotThrow(()=>h.t.validateStoredSession(archive.session));
+ assert.throws(()=>f.validateSessionFile(archive),/whole numbers/);
+ sessionHighs.red.value=5;
+ history.total[1]=sessionHighs.total.value=archive.session.roomTotalHigh=Number.MAX_SAFE_INTEGER;
+ assert.doesNotThrow(()=>f.validateSessionFile(archive));
+ history.anonymous[1]=1;
+ sessionHighs.anonymous={value:1,time:history.timestamps[1]};
+ assert.throws(()=>f.validateSessionFile(archive),/Invalid session room total/);
+});
+
 test('invalid, empty, oversized and future-version files preserve the current Replay and live state',async()=>{
  const h=populated(),f=h.api.__files,archive=clean(f.captureSessionFile());f.openSessionReplay(archive);h.t.stepPlayback(1);
  const before=JSON.stringify(f.state()),state=live(h),saved=clean([...h.storage]);

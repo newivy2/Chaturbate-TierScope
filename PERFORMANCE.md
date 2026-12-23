@@ -263,3 +263,25 @@ Last 24h checked all 1,000 keys on every poll. Each recording contained 750 samp
 The GIF trials produced identical 735,346-byte files. Plot construction for 30 immutable histories of 10,000 samples each at 800 pixels took a median of 7.8 ms, down from 17.4 ms in an isolated unthrottled Chromium run. The renderer still preserves first, last, low and high values in order, with separate segments across gaps.
 
 The Library cache, background recording, replay pacing, request coordination, chart window and GIF tests cover the work counts or resulting data. The scan benchmark above remains available for measuring an entire foreground scan. These changes preserve scan frequency, request limits and recorded sample precision.
+
+## Opening large Libraries in 3.36.0-beta.1
+
+The fixture uses 1,320 saved sessions across 100 models, with 214 samples per session and about 16 MiB of recording data. The table shows median milliseconds from five fresh pages per build and CPU setting, alternating build order in headless Chromium. [Raw measurements and build hashes](docs/benchmarks/library-opening-3.36.0-beta.1.json)
+
+| Operation | 3.35.0 | Beta | 3.35.0 at 4× slowdown | Beta at 4× slowdown |
+|---|---:|---:|---:|---:|
+| Initial click handler | 185.4 | 6.5 | 974.2 | 34.6 |
+| Sessions view ready with totals | 185.4 | 154.9 | 974.4 | 728.4 |
+| Refresh | 109.8 | 6.8 | 533.9 | 42.2 |
+| First Sessions Book expansion | 4.7 | 14.5 | 20.1 | 71.5 |
+| Open a model folder | 4.7 | 5.0 | 21.5 | 26.8 |
+| Open model History | 194.2 | 18.3 | 981.2 | 86.0 |
+| Reopen with totals | 179.7 | 132.0 | 789.4 | 658.8 |
+
+The first click creates the dialog. Validation yields to the browser between batches. At normal speed, Chromium observed an opening task of at least 50 ms on every stable run and none on the beta runs. At 4× slowdown the median longest task during opening fell from 983 to 69 ms. The first expansion now builds the filters and up to 50 folders. That work can still exceed 50 ms on a slower CPU.
+
+During initial loading the beta reads the raw values again before showing results, in case another tab made changes. That adds 1,320 raw reads to this fixture. Both builds decoded 1,320 records on opening and on reopening. Refresh still checked every raw value, with unchanged records decoded 820 times on stable and zero times on the beta. A History click now reads each value once.
+
+The open view holds up to 2,000 records subject to the same 25 MiB serialized-data budget. The separate Auto cache still holds up to 500. The budget does not limit total JavaScript memory. Median used JavaScript heap after garbage collection rose from 19.9 to 21.3 MiB while open and measured 2.6 and 2.5 MiB respectively after close. The fixture uses in-memory userscript storage. Heap readings exclude external backing storage and process overhead. Measurements cover script work and layout, excluding the real site's activity, Tampermonkey storage overhead and screen paint.
+
+To reproduce, save the stable userscript from tag `v3.35.0`, set `TIERSCOPE_BASELINE` to its path and run `npm run test:library-opening`. Repeat with `TIERSCOPE_CPU_THROTTLE=4`.

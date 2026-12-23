@@ -111,7 +111,7 @@ export function migrateStoredSession(data, schema) {
     return data;
 }
 
-export function validateStoredSession(data) {
+export function validateStoredSession(data, {sessionFile = false} = {}) {
     function requireField(condition, field) {
         if (!condition) throw new Error('Invalid saved-session field: ' + field);
     }
@@ -127,10 +127,28 @@ export function validateStoredSession(data) {
     requireField(Array.isArray(data.history.timestamps), 'history.timestamps');
     requireField(data.history.timestamps.length <= runtime.MAX_HISTORY_LENGTH, 'history length');
     requireField(data.history.timestamps.every(isStorageTimestamp), 'history.timestamps');
+    // Legacy storage may lack highs and allows fractional values. Session
+    // files require highs and whole counts. Check the peak in the same pass.
+    const checkHighs = sessionFile || hasStorageField(data, 'sessionHighs');
+    if (checkHighs) requireField(isStorageObject(data.sessionHighs), 'sessionHighs');
     runtime.STORAGE_HISTORY_SERIES.forEach(function(field) {
-        var series = data.history[field];
-        requireField(Array.isArray(series) && series.length === data.history.timestamps.length &&
-            series.every(isStorageNumber), 'history.' + field);
+        const series = data.history[field], name = 'history.' + field;
+        requireField(Array.isArray(series) && series.length === data.history.timestamps.length, name);
+        let peak = 0;
+        for (let i = 0; i < series.length; i++) {
+            const value = series[i];
+            requireField(isStorageNumber(value), name);
+            if (sessionFile && !Number.isSafeInteger(value)) throw new Error('Session counts must be whole numbers.');
+            if (value > peak) peak = value;
+        }
+        if (checkHighs) {
+            const high = data.sessionHighs[field];
+            requireField(isStorageObject(high) && isStorageNumber(high.value) &&
+                (high.time === null || isStorageTimestamp(high.time)), 'sessionHighs.' + field);
+            requireField(high.value >= peak, 'sessionHighs.' + field + ' below retained history');
+            requireField(high.value === 0 || high.time !== null, 'sessionHighs.' + field + '.time');
+            if (sessionFile && !Number.isSafeInteger(high.value)) throw new Error('Session counts must be whole numbers.');
+        }
     });
     if (hasStorageField(data.history, 'breaks')) {
         requireField(Array.isArray(data.history.breaks) && data.history.breaks.length === data.history.timestamps.length &&
@@ -156,16 +174,6 @@ export function validateStoredSession(data) {
     });
     if (hasStorageField(data, 'roomEpoch')) requireField(typeof data.roomEpoch === 'string', 'roomEpoch');
     if (hasStorageField(data, 'sessionStartEstimated')) requireField(typeof data.sessionStartEstimated === 'boolean', 'sessionStartEstimated');
-    if (hasStorageField(data, 'sessionHighs')) {
-        requireField(isStorageObject(data.sessionHighs), 'sessionHighs');
-        runtime.STORAGE_HISTORY_SERIES.forEach(function(key) {
-            var high = data.sessionHighs[key];
-            requireField(isStorageObject(high) && isStorageNumber(high.value) &&
-                (high.time === null || isStorageTimestamp(high.time)), 'sessionHighs.' + key);
-            requireField(high.value >= Math.max.apply(null, [0].concat(data.history[key])), 'sessionHighs.' + key + ' below retained history');
-            requireField(high.value === 0 || high.time !== null, 'sessionHighs.' + key + '.time');
-        });
-    }
     if (hasStorageField(data, 'roomTotalHigh')) requireField(isStorageNumber(data.roomTotalHigh), 'roomTotalHigh');
     if (hasStorageField(data, 'pausedElapsedTime')) {
         requireField(isStorageTimestamp(data.pausedElapsedTime) &&

@@ -12,8 +12,10 @@ assert(Number.isInteger(compareCount)&&compareCount>=2&&compareCount<=30);
 assert(Number(historyMode)+Number(compareMode)+Number(automaticMode)<=1,'Choose one benchmark mode');
 assert(Number.isFinite(throttle)&&throttle>=1);assert(Number.isInteger(rounds)&&rounds>0);
 const sourceFile=process.env.TIERSCOPE_SOURCE||path.join(root,'tierscope.user.js');
-const source=prepareSource(fs.readFileSync(sourceFile,'utf8')).replaceAll('scheduleInit(2000);','').replace('downloadTrackingReport: downloadTrackingReport,',`__libraryBench:{
- setup(count,samples){
+
+// Shared by the full Library and focused opening benchmarks. The setup is
+// injected into the test bundle so each recording comes from the tested build.
+function setupLibrary(count,samples,{automatic=false,singleModel=false,spacing=864000000}={}){
  const now=Date.now(),h={timestamps:[],breaks:[]};STORAGE_HISTORY_SERIES.forEach(k=>h[k]=[]);
  for(let i=0;i<samples;i++){
   h.timestamps.push(now-(samples-i)*60000);h.breaks.push(i>0&&i%47===0);
@@ -25,8 +27,8 @@ const source=prepareSource(fs.readFileSync(sourceFile,'utf8')).replaceAll('sched
  isAutoRefreshOn=false;isMinimized=true;createPanel();toggleView();saveSession(getModelName());
  const base=captureSessionFile();let bytes=0;
  for(let i=0;i<count;i++){
-  const archive=JSON.parse(JSON.stringify(base));archive.room=${automaticMode}&&i===0?base.room:'model'+String((${historyMode}||${compareMode})?0:i%100).padStart(3,'0');
-  const offset=((${historyMode}||${compareMode})?i:Math.floor(i/100))*864000000;
+  const archive=JSON.parse(JSON.stringify(base));archive.room=automatic&&i===0?base.room:'model'+String(singleModel?0:i%100).padStart(3,'0');
+  const offset=(singleModel?i:Math.floor(i/100))*spacing;
   archive.session.history.timestamps=archive.session.history.timestamps.map(t=>t-offset);archive.session.timestamp-=offset;archive.session.sessionStartedAt-=offset;
   for(const high of Object.values(archive.session.sessionHighs))if(high.time!==null)high.time-=offset;
   if(archive.session.roomTotalHighTime!==null)archive.session.roomTotalHighTime-=offset;
@@ -35,10 +37,37 @@ const source=prepareSource(fs.readFileSync(sourceFile,'utf8')).replaceAll('sched
  }
  if(bytes>readLibraryLimits().maxMegabytes*1024*1024)throw new Error('Benchmark exceeds library size: '+bytes);
  return {version:TIERSCOPE_VERSION,recordings:count,samplesPerRecording:samples,bytes};
- },
- run(){
+}
+
+function installLibraryStorage(){
+ const storage=new Map();
+ window.libraryReads=0;
+ window.GM_listValues=()=>[...storage.keys()];
+ window.GM_getValue=(k,d)=>{if(k.startsWith('tierscope:library:'))window.libraryReads++;return storage.has(k)?storage.get(k):d;};
+ window.GM_setValue=(k,v)=>storage.set(k,v);
+ window.GM_deleteValue=k=>storage.delete(k);
+ window.waitForLibraryElement=id=>new Promise((resolve,reject)=>{
+  if(document.getElementById(id))return resolve();
+  const observer=new MutationObserver(()=>{
+   if(document.getElementById(id)){observer.disconnect();clearTimeout(timeout);resolve();}
+  });
+  const timeout=setTimeout(()=>{observer.disconnect();reject(Error('Missing '+id+' '+document.getElementById('tools-message')?.textContent));},30000);
+  observer.observe(document.body,{subtree:true,childList:true});
+ });
+}
+
+module.exports={setupLibrary,installLibraryStorage};
+if(require.main===module)(async()=>{
+ const source=prepareSource(fs.readFileSync(sourceFile,'utf8')).replaceAll('scheduleInit(2000);','').replace('downloadTrackingReport: downloadTrackingReport,',`__libraryBench:{
+ setup: ${setupLibrary},
+ async run(){
  const results={};
- function measure(name,fn){window.libraryReads=0;const start=performance.now();fn();document.getElementById('tierscope-session-tools')?.getBoundingClientRect();results[name]={ms:performance.now()-start,storageReads:window.libraryReads};}
+ function measure(name,fn,ready){
+  window.libraryReads=0;const start=performance.now();fn();
+  function finish(){document.getElementById('tierscope-session-tools')?.getBoundingClientRect();results[name]={ms:performance.now()-start,storageReads:window.libraryReads};}
+  if(ready&&!document.getElementById(ready))return window.waitForLibraryElement(ready).then(finish);
+  finish();
+ }
  if(${automaticMode}){
   setModelFavorite(getModelName(),true,true);
   measure('firstCheckpoint',()=>keepFavoriteSession(getModelName(),true));
@@ -50,8 +79,8 @@ const source=prepareSource(fs.readFileSync(sourceFile,'utf8')).replaceAll('sched
   return results;
  }
  const click=id=>document.getElementById(id).click();const tab=name=>document.querySelector('[data-tools-tab="'+name+'"]').click();
- measure('open',()=>click('btn-control-library'));
- measure('openBook',()=>click('tools-sessions-book-toggle'));
+ await measure('open',()=>click('btn-control-library'),'tools-library-usage');
+ await measure('openBook',()=>click('tools-sessions-book-toggle'),'tools-folder-model000');
  measure('openSearch',()=>click('tools-library-search-toggle'));
  measure('folder',()=>click('tools-folder-model000'));
  if(${compareMode}){
@@ -100,13 +129,12 @@ const source=prepareSource(fs.readFileSync(sourceFile,'utf8')).replaceAll('sched
   measure('backupRestore',()=>{const restored=restoreTierScopeBackup(capacityBackup,{highs:false,preferences:false,library:true});if(restored.recordings||restored.updatedRecordings)throw Error('Duplicate backup changed the Library');});
  }
 
- measure('returnToLibrary',()=>tab('library'));
- measure('refresh',()=>click('tools-refresh-library'));
- measure('reopen',()=>{click('btn-control-library');click('btn-control-library');});
+ await measure('returnToLibrary',()=>tab('library'),'tools-library-usage');
+ await measure('refresh',()=>click('tools-refresh-library'),'tools-library-usage');
+ await measure('reopen',()=>{click('btn-control-library');click('btn-control-library');},'tools-library-usage');
  results.nodes=document.getElementById('tierscope-session-tools').querySelectorAll('*').length;
  return results;
  }},downloadTrackingReport: downloadTrackingReport,`);
-(async()=>{
  const browser=await chromium.launch({headless:true,executablePath:process.env.TIERSCOPE_CHROMIUM_PATH,args:JSON.parse(process.env.TIERSCOPE_CHROMIUM_ARGS||'[]')});
  try{
   const output={source:path.basename(sourceFile),historyMode,compareMode,automaticMode,capacityMode,cpuThrottle:throttle,rounds,cases:[]};
@@ -115,8 +143,9 @@ const source=prepareSource(fs.readFileSync(sourceFile,'utf8')).replaceAll('sched
    for(let i=0;i<rounds;i++){
     const page=await browser.newPage({viewport:{width:1400,height:1100}}),errors=[];page.on('pageerror',error=>errors.push(error.message));
     await page.route('https://tierscope.test/**',r=>r.fulfill({body:'<!doctype html><body></body>'}));await page.goto('https://tierscope.test/testroom/');
-    await page.evaluate(()=>{const storage=new Map();window.libraryReads=0;window.GM_listValues=()=>[...storage.keys()];window.GM_getValue=(k,d)=>{if(k.startsWith('tierscope:library:'))libraryReads++;return storage.has(k)?storage.get(k):d;};window.GM_setValue=(k,v)=>storage.set(k,v);window.GM_deleteValue=k=>storage.delete(k);});
-    await page.addScriptTag({content:instrument(source)});size=await page.evaluate(([c,s])=>ViewerTracker.__libraryBench.setup(c,s),[count,samples]);
+    await page.evaluate(installLibraryStorage);
+    await page.addScriptTag({content:instrument(source)});
+    size=await page.evaluate(args=>ViewerTracker.__libraryBench.setup(...args),[count,samples,{automatic:automaticMode,singleModel:historyMode||compareMode}]);
     const cdp=await page.context().newCDPSession(page);if(throttle>1)await cdp.send('Emulation.setCPUThrottlingRate',{rate:throttle});
     await cdp.send('HeapProfiler.collectGarbage');const beforeHeap=(await cdp.send('Runtime.getHeapUsage')).usedSize;
     if(process.env.TIERSCOPE_PROFILE_PATH){await cdp.send('Profiler.enable');await cdp.send('Profiler.start');}

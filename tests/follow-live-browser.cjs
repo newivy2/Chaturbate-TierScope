@@ -122,6 +122,7 @@ const source=prepareSource(fs.readFileSync(path.join(__dirname,'../tierscope.use
  // Selecting an automatically kept session follows its verified replacement. Export needs explicit consent.
  await page.evaluate(()=>ViewerTracker.__follow.forceSave());await nav('library');
  await page.locator('#tools-sessions-book').evaluate(e=>e.open=true);
+ await page.locator('#tools-library-model').waitFor({state:'attached'});
  if(await page.locator('#tools-folder-live_model').count())await page.click('#tools-folder-live_model');
  const row=page.locator('[data-library-id]').first(),selected=row.locator('input[type=checkbox]');
  const oldId=await row.getAttribute('data-library-id');await selected.check();

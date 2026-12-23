@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         TierScope - Chaturbate Viewers Visualizer
 // @namespace    http://tampermonkey.net/
-// @version      3.35.0
+// @version      3.36.0-beta.1
 // @description  TierScope - Viewer visualizer with trend tracking, reports, and GIF export
 // @author       newivy
 // @match        https://chaturbate.com/*
@@ -2970,7 +2970,7 @@ underlying system, so should run in the browser, Node, or Plask.
     }
     return data;
   }
-  function validateStoredSession(data) {
+  function validateStoredSession(data, { sessionFile = false } = {}) {
     function requireField(condition, field) {
       if (!condition) throw new Error("Invalid saved-session field: " + field);
     }
@@ -2986,9 +2986,25 @@ underlying system, so should run in the browser, Node, or Plask.
     requireField(Array.isArray(data.history.timestamps), "history.timestamps");
     requireField(data.history.timestamps.length <= runtime.MAX_HISTORY_LENGTH, "history length");
     requireField(data.history.timestamps.every(isStorageTimestamp), "history.timestamps");
+    const checkHighs = sessionFile || hasStorageField(data, "sessionHighs");
+    if (checkHighs) requireField(isStorageObject(data.sessionHighs), "sessionHighs");
     runtime.STORAGE_HISTORY_SERIES.forEach(function(field) {
-      var series = data.history[field];
-      requireField(Array.isArray(series) && series.length === data.history.timestamps.length && series.every(isStorageNumber), "history." + field);
+      const series = data.history[field], name = "history." + field;
+      requireField(Array.isArray(series) && series.length === data.history.timestamps.length, name);
+      let peak = 0;
+      for (let i = 0; i < series.length; i++) {
+        const value = series[i];
+        requireField(isStorageNumber(value), name);
+        if (sessionFile && !Number.isSafeInteger(value)) throw new Error("Session counts must be whole numbers.");
+        if (value > peak) peak = value;
+      }
+      if (checkHighs) {
+        const high = data.sessionHighs[field];
+        requireField(isStorageObject(high) && isStorageNumber(high.value) && (high.time === null || isStorageTimestamp(high.time)), "sessionHighs." + field);
+        requireField(high.value >= peak, "sessionHighs." + field + " below retained history");
+        requireField(high.value === 0 || high.time !== null, "sessionHighs." + field + ".time");
+        if (sessionFile && !Number.isSafeInteger(high.value)) throw new Error("Session counts must be whole numbers.");
+      }
     });
     if (hasStorageField(data.history, "breaks")) {
       requireField(Array.isArray(data.history.breaks) && data.history.breaks.length === data.history.timestamps.length && data.history.breaks.every(function(value) {
@@ -3014,15 +3030,6 @@ underlying system, so should run in the browser, Node, or Plask.
     });
     if (hasStorageField(data, "roomEpoch")) requireField(typeof data.roomEpoch === "string", "roomEpoch");
     if (hasStorageField(data, "sessionStartEstimated")) requireField(typeof data.sessionStartEstimated === "boolean", "sessionStartEstimated");
-    if (hasStorageField(data, "sessionHighs")) {
-      requireField(isStorageObject(data.sessionHighs), "sessionHighs");
-      runtime.STORAGE_HISTORY_SERIES.forEach(function(key) {
-        var high = data.sessionHighs[key];
-        requireField(isStorageObject(high) && isStorageNumber(high.value) && (high.time === null || isStorageTimestamp(high.time)), "sessionHighs." + key);
-        requireField(high.value >= Math.max.apply(null, [0].concat(data.history[key])), "sessionHighs." + key + " below retained history");
-        requireField(high.value === 0 || high.time !== null, "sessionHighs." + key + ".time");
-      });
-    }
     if (hasStorageField(data, "roomTotalHigh")) requireField(isStorageNumber(data.roomTotalHigh), "roomTotalHigh");
     if (hasStorageField(data, "pausedElapsedTime")) {
       requireField(isStorageTimestamp(data.pausedElapsedTime) && data.pausedElapsedTime <= Math.min(data.timestamp, Date.now()), "pausedElapsedTime");
@@ -3217,15 +3224,10 @@ underlying system, so should run in the browser, Node, or Plask.
       throw new Error("Invalid session file information.");
     }
     var data = file.session;
-    validateStoredSession(data);
-    if (data.schemaVersion !== runtime.STORAGE_SCHEMA_VERSION || !data.history.timestamps.length || !isStorageObject(data.sessionHighs) || !isStorageNumber(data.roomTotalHigh) || !(data.sessionStartedAt === null || isStorageTimestamp(data.sessionStartedAt)) || typeof data.sessionStartEstimated !== "boolean" || !isStorageTimestamp(data.pausedElapsedTime) || typeof data.isPaused !== "boolean" || typeof data.isStopped !== "boolean" || !(data.roomTotalHighTime === null || isStorageTimestamp(data.roomTotalHighTime))) {
+    validateStoredSession(data, { sessionFile: true });
+    if (data.schemaVersion !== runtime.STORAGE_SCHEMA_VERSION || !data.history.timestamps.length || !isStorageNumber(data.roomTotalHigh) || !(data.sessionStartedAt === null || isStorageTimestamp(data.sessionStartedAt)) || typeof data.sessionStartEstimated !== "boolean" || !isStorageTimestamp(data.pausedElapsedTime) || typeof data.isPaused !== "boolean" || typeof data.isStopped !== "boolean" || !(data.roomTotalHighTime === null || isStorageTimestamp(data.roomTotalHighTime))) {
       throw new Error("Session file is incomplete.");
     }
-    runtime.STORAGE_HISTORY_SERIES.forEach(function(key) {
-      if (!data.history[key].every(Number.isSafeInteger) || !Number.isSafeInteger(data.sessionHighs[key].value)) {
-        throw new Error("Session counts must be whole numbers.");
-      }
-    });
     var roomPeak = 0;
     data.history.timestamps.forEach(function(_, i) {
       var total = data.history.total[i] + data.history.anonymous[i];
@@ -3309,6 +3311,7 @@ underlying system, so should run in the browser, Node, or Plask.
   // src/session-library.js
   var LIBRARY_PREFIX = "tierscope:library:v1:";
   var LIBRARY_CACHE_MAX_COUNT = 500;
+  var OPEN_LIBRARY_CACHE_MAX_COUNT = 2e3;
   var LIBRARY_CACHE_MAX_BYTES = 25 * LIBRARY_MEGABYTE;
   function libraryRecordKey(id) {
     if (typeof id !== "string" || !/^[a-z0-9_-]{1,100}$/i.test(id)) throw new Error("Invalid library record.");
@@ -3363,9 +3366,19 @@ underlying system, so should run in the browser, Node, or Plask.
     }
     return null;
   }
-  function createLibraryReader() {
+  function createLibraryReader({ forView = false } = {}) {
+    const maxCount = forView ? OPEN_LIBRARY_CACHE_MAX_COUNT : LIBRARY_CACHE_MAX_COUNT;
     const cache = /* @__PURE__ */ new Map();
-    let recent = /* @__PURE__ */ new Map();
+    let recent = /* @__PURE__ */ new Map(), opening = null;
+    function prepareOpening(current, progress) {
+      const records = /* @__PURE__ */ new Map();
+      opening = records;
+      return prepareLibraryRecords(cache, () => opening === records && current(), { records, progress });
+    }
+    function read(prepared = opening) {
+      opening = null;
+      return readSessionLibrary(cache, prepared, maxCount);
+    }
     function readRecent(at, windowMs) {
       const next = /* @__PURE__ */ new Map(), eligible = /* @__PURE__ */ new Set(), cutoff = Math.max(0, at - windowMs);
       let errors = 0, retained = 0;
@@ -3422,10 +3435,13 @@ underlying system, so should run in the browser, Node, or Plask.
       return { entries, errors, retained };
     }
     return {
-      read: (prepared) => readSessionLibrary(cache, prepared),
+      read,
+      prepareOpening,
       prepare: (current) => prepareLibraryRecords(cache, current),
       readRecent,
       clear() {
+        opening == null ? void 0 : opening.clear();
+        opening = null;
         cache.clear();
         recent.clear();
       }
@@ -3469,16 +3485,25 @@ underlying system, so should run in the browser, Node, or Plask.
     var _a, _b;
     return (_b = (_a = window.performance) == null ? void 0 : _a.now()) != null ? _b : Date.now();
   };
-  async function prepareLibraryRecords(cache, current) {
+  function yieldLibraryView() {
     var _a;
-    await libraryTask();
-    const prepared = /* @__PURE__ */ new Map();
+    return ((_a = window.scheduler) == null ? void 0 : _a.yield) ? window.scheduler.yield() : libraryTask();
+  }
+  async function prepareLibraryRecords(cache, current, opening = null) {
+    var _a;
+    if (!opening) await libraryTask();
+    const prepared = (opening == null ? void 0 : opening.records) || /* @__PURE__ */ new Map();
     if (!current()) return prepared;
     const keys = GM_listValues().filter((key) => key.startsWith(LIBRARY_PREFIX));
-    const { maxSessions, maxMegabytes } = readLibraryLimits();
+    const { maxSessions, maxMegabytes } = opening ? LIBRARY_LIMIT_RANGES : readLibraryLimits();
+    if (opening && keys.length > 64) {
+      opening.progress(0, keys.length);
+      await yieldLibraryView();
+      if (!current()) return prepared;
+    }
     let remainingBytes = maxMegabytes * LIBRARY_MEGABYTE;
     let until = libraryClock() + 8;
-    for (const key of keys) {
+    for (const [index, key] of keys.entries()) {
       if (cache.has(key)) continue;
       let raw;
       try {
@@ -3489,10 +3514,14 @@ underlying system, so should run in the browser, Node, or Plask.
         const record = readLibraryRecord(key, raw);
         remainingBytes -= (_a = record.bytes) != null ? _a : 0;
         if (remainingBytes < 0 || prepared.size >= maxSessions) break;
+        if (opening && record.data) freezeLibraryRecord(record.data);
         prepared.set(key, record);
       }
-      if (libraryClock() >= until) {
-        await libraryTask();
+      if (libraryClock() >= until || opening && (index + 1) % 100 === 0) {
+        if (opening) {
+          opening.progress(index + 1, keys.length);
+          await yieldLibraryView();
+        } else await libraryTask();
         if (!current()) return prepared;
         until = libraryClock() + 8;
       }
@@ -3516,7 +3545,7 @@ underlying system, so should run in the browser, Node, or Plask.
       sessions.set(sessionKey, siblings);
     }
   }
-  function readSessionLibrary(cache = null, prepared = null) {
+  function readSessionLibrary(cache = null, prepared = null, maxCount = LIBRARY_CACHE_MAX_COUNT) {
     const entries = [], damaged = [], unavailable = [], malformed = [], sessions = /* @__PURE__ */ new Map();
     let bytes = 0, cachedBytes = 0, cachedCount = 0;
     let keys;
@@ -3564,7 +3593,7 @@ underlying system, so should run in the browser, Node, or Plask.
       }
       try {
         if (cache) {
-          if (typeof raw === "string" && cachedCount < LIBRARY_CACHE_MAX_COUNT && cachedBytes + recordBytes <= LIBRARY_CACHE_MAX_BYTES) {
+          if (typeof raw === "string" && cachedCount < maxCount && cachedBytes + recordBytes <= LIBRARY_CACHE_MAX_BYTES) {
             if (!cached) cache.set(key, { raw, bytes: recordBytes, data: freezeLibraryRecord(data) });
             cachedBytes += recordBytes;
             cachedCount++;
@@ -7837,12 +7866,13 @@ underlying system, so should run in the browser, Node, or Plask.
     if (id) button.id = id;
     return button;
   }
-  function recordingFilters(parent, entries, state, prefix, changed, organization = false) {
+  function recordingFilters(parent, entries, state, prefix, changed, modelNames = null) {
+    const organization = modelNames !== null;
     const controls = toolNode(parent, "div", void 0, "tools-filters");
     const modelRow = toolNode(controls, "div", void 0, "tools-model-filters");
     const label = toolNode(modelRow, "label", "Model ", "tools-model-filter"), model = toolNode(label, "select");
     model.id = prefix + "-model";
-    const rooms = [...new Set(entries.map((entry) => entry.archive.room.toLowerCase()))].sort();
+    const rooms = [...modelNames || new Set(entries.map((entry) => entry.archive.room.toLowerCase()))].sort();
     for (const [value, name] of [["", organization ? "All models (folders)" : "All models"], ...organization ? [["*", "All sessions"]] : [], ...rooms.map((room2) => [room2, room2])]) {
       const option = toolNode(model, "option", name);
       option.value = value;
@@ -8905,6 +8935,7 @@ underlying system, so should run in the browser, Node, or Plask.
 #tierscope-session-tools nav button{flex:1;padding:5px 2px;font-size:.95em;background:transparent;border-color:transparent;border-bottom:2px solid transparent;border-radius:3px 3px 0 0}
 #tierscope-session-tools nav button[aria-pressed=true]{color:var(--panel-accent);background:#ff69b412;border-bottom-color:#ff69b4}
 #tools-content{padding:10px 12px 14px;overflow:auto;min-height:0;flex:1;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:#ff69b470 transparent}
+#tools-content > progress{width:100%;accent-color:var(--panel-accent)}
 #tools-message:not(:empty){padding:7px 12px;border-bottom:1px solid var(--panel-divider);font-size:.95em;white-space:pre-line;overflow-wrap:anywhere;flex-shrink:0}
 #tierscope-session-tools .tools-actions{display:flex;gap:5px;flex-wrap:wrap;align-items:center;margin:8px 0}
 #tierscope-session-tools .tools-background-form input{flex:1 1 100px;width:100px}
@@ -10977,10 +11008,12 @@ underlying system, so should run in the browser, Node, or Plask.
   }
 
   // src/library-browser-view.js
-  function renderLibraryBrowser(parent, entries, filters, selected, actions, disclosures) {
-    const present = new Set(entries.map((entry) => entry.id));
-    for (const id of selected) if (!present.has(id)) selected.delete(id);
-    let shown = 50;
+  function renderLibraryBrowser(parent, { entries, byRoom }, filters, selected, actions, disclosures) {
+    if (selected.size) {
+      const present = new Set(entries.map((entry) => entry.id));
+      for (const id of selected) if (!present.has(id)) selected.delete(id);
+    }
+    let shown = 50, inputs;
     const book = toolNode(parent, "details");
     book.id = "tools-sessions-book";
     book.open = disclosures.book;
@@ -10991,11 +11024,6 @@ underlying system, so should run in the browser, Node, or Plask.
     search.open = disclosures.search;
     const searchSummary = toolNode(search, "summary", "Search & sort");
     searchSummary.id = "tools-library-search-toggle";
-    const inputs = recordingFilters(search, entries, filters, "tools-library", () => {
-      shown = 50;
-      actions.room(filters.room);
-      rows();
-    }, true);
     const selectionTools = toolNode(book, "details");
     selectionTools.id = "tools-library-selection";
     selectionTools.open = selected.size > 0;
@@ -11018,13 +11046,14 @@ underlying system, so should run in the browser, Node, or Plask.
     const list = toolNode(book, "div");
     list.id = "tools-library-list";
     function favoriteButton(parent2, room2, compact = false) {
-      const active = entries.some((entry) => entry.archive.room.toLowerCase() === room2 && entry.modelFavorite);
+      var _a;
+      const model = (_a = byRoom.get(room2)) == null ? void 0 : _a[0], active = !!(model == null ? void 0 : model.modelFavorite);
       const control = toolButton(parent2, (active ? "★" : "☆") + (compact ? "" : " Favorite model"), () => actions.favoriteModel(room2), "tools-model-favorite-" + room2);
       control.setAttribute("aria-pressed", String(active));
       control.setAttribute("aria-label", (active ? "Unfavorite " : "Favorite ") + room2);
       control.title = (active ? "Unfavorite model " : "Favorite model ") + room2;
       if (active) control.className = "tools-primary";
-      if (active && !compact && !entries.some((entry) => entry.archive.room.toLowerCase() === room2 && entry.autoKeep)) {
+      if (active && !compact && !model.autoKeep) {
         toolButton(parent2, "Enable automatic keeping…", () => actions.enableAutomatic(room2), "tools-model-enable-" + room2);
       }
     }
@@ -11093,11 +11122,11 @@ underlying system, so should run in the browser, Node, or Plask.
         covered.title = "Sum of covered intervals in sessions matching the current filters. Gaps and time after the final sample are excluded; overlapping sessions are counted separately.";
         const controls = toolNode(row, "div", void 0, "tools-folder-actions");
         favoriteButton(controls, room3, true);
-        const ids = actions.modelComparisonIds(room3);
+        const count = byRoom.get(room3).length;
         const compareModel = toolButton(controls, "Compare", () => actions.compareModel(room3), "tools-folder-compare-" + room3);
-        compareModel.disabled = ids.length < 2;
+        compareModel.disabled = count < 2;
         compareModel.setAttribute("aria-label", "Compare stored sessions for " + room3);
-        compareModel.title = ids.length < 2 ? "Keep at least two sessions for this model to compare." : "Compare the " + ids.length + " latest stored sessions for " + room3 + ", independently of the search filters. The newest 30 sessions keep their colors, with history fading progressively; older history forms a faint gray background.";
+        compareModel.title = count < 2 ? "Keep at least two sessions for this model to compare." : "Compare the " + count + " latest stored sessions for " + room3 + ", independently of the search filters. The newest 30 sessions keep their colors, with history fading progressively; older history forms a faint gray background.";
       }
       else for (const entry of visible.slice(0, shown)) {
         const row = toolNode(list, "article", void 0, "tools-row");
@@ -11133,7 +11162,18 @@ underlying system, so should run in the browser, Node, or Plask.
         (document.getElementById("tools-library-more") || bookSummary).focus();
       }, "tools-library-more");
     }
-    rows();
+    function showBook() {
+      if (!book.open || !book.isConnected) return;
+      book.removeEventListener("toggle", showBook);
+      inputs = recordingFilters(search, entries, filters, "tools-library", () => {
+        shown = 50;
+        actions.room(filters.room);
+        rows();
+      }, byRoom.keys());
+      rows();
+    }
+    if (book.open) showBook();
+    else book.addEventListener("toggle", showBook);
   }
   function renderRecordingNotes(parent, entry, actions, missing = false) {
     const label = toolNode(parent, "label", "Session notes "), note = toolNode(label, "textarea");
@@ -11973,7 +12013,8 @@ underlying system, so should run in the browser, Node, or Plask.
     dialog.innerHTML = libraryShell();
     document.body.appendChild(dialog);
     let currentArchive = null, liveComparisonArchive = null, library = null, tab = "library", fileRequest = 0, chartObserver = null;
-    const libraryReader2 = createLibraryReader();
+    const libraryReader2 = createLibraryReader({ forView: true });
+    let opening = true, requestedTab = "library";
     const modelHistoryReader = createModelHistoryReader();
     const modelCardReader = createModelCardReader();
     let historyLimit = Infinity, historySelected = "", compareAxis = "elapsed";
@@ -12002,10 +12043,6 @@ underlying system, so should run in the browser, Node, or Plask.
     let backgroundRoomDraft = "", detachBackgroundStatus = null, detachComparisonDismissals = null;
     const pendingBackgroundSelection = /* @__PURE__ */ new Set();
     const followers = { summary: createAnalysisFollower(), compare: createAnalysisFollower(), history: createAnalysisFollower() };
-    try {
-      currentArchive = captureSessionFile();
-    } catch (error) {
-    }
     const content = dialog.querySelector("#tools-content"), message = dialog.querySelector("#tools-message");
     const current = () => dialog.isConnected && dialog.open && origin === location.href && generation === runtime.initGuard;
     function tell(text, error = false) {
@@ -12088,6 +12125,7 @@ underlying system, so should run in the browser, Node, or Plask.
       input.click();
     }
     function readLibrary() {
+      var _a;
       const previous = library == null ? void 0 : library.entries;
       library = libraryReader2.read();
       options = [];
@@ -12108,10 +12146,14 @@ underlying system, so should run in the browser, Node, or Plask.
         library.favoriteModels = /* @__PURE__ */ new Set();
         library.favoriteError = "Model favorites could not be read. Refresh to retry; sessions remain available.";
       }
-      library.entries = library.entries.map((entry) => {
-        var _a;
-        return __spreadProps(__spreadValues({}, entry), { modelFavorite: library.favoriteModels.has(entry.archive.room.toLowerCase()), autoKeep: ((_a = library.automaticModels) == null ? void 0 : _a.has(entry.archive.room.toLowerCase())) || false });
-      });
+      library.byRoom = /* @__PURE__ */ new Map();
+      for (const entry of library.entries) {
+        const room2 = entry.archive.room.toLowerCase();
+        entry.modelFavorite = library.favoriteModels.has(room2);
+        entry.autoKeep = ((_a = library.automaticModels) == null ? void 0 : _a.has(room2)) || false;
+        if (!library.byRoom.has(room2)) library.byRoom.set(room2, []);
+        library.byRoom.get(room2).push(entry);
+      }
       let snapshots;
       const aliases = choices.reconcile(library.entries, (id, incoming) => {
         if (!snapshots) {
@@ -12128,6 +12170,7 @@ underlying system, so should run in the browser, Node, or Plask.
         if (summaryThresholdSource) summaryThresholdSource.id = remap(summaryThresholdSource.id);
         for (const saved of analysisStates.values()) saved.ids = saved.ids.map(remap);
       }
+      historyDiscovery = String(automaticLibraryStatus(getModelName()).savedAt || "");
       noteDrafts.reconcile(library.entries);
       updateDraftNotice();
       return library;
@@ -12258,10 +12301,7 @@ underlying system, so should run in the browser, Node, or Plask.
       if (!reason) {
         if (tab === "history" && follower.enabled && !follower.identity) {
           const saved = automaticLibraryStatus(context.room).savedAt;
-          if (saved && historyDiscovery !== String(saved)) {
-            historyDiscovery = String(saved);
-            readLibrary();
-          }
+          if (saved && historyDiscovery !== String(saved)) readLibrary();
         }
         const selected = new Set(tab === "summary" ? [summaryPicker.id] : comparePicker.ids());
         const items = tab === "history" ? followedEntries() : sourceOptions().filter((item) => selected.has(item.id));
@@ -12375,6 +12415,7 @@ underlying system, so should run in the browser, Node, or Plask.
       tell(pending ? "Favorite saved; Library save pending. " + pending : state.autoKeep ? "Favorite saved. Automatic keeping is on for " + room2 + "." : "Favorite removed. Kept sessions remain in Library.", !!pending);
     }
     function refreshCards() {
+      var _a, _b;
       for (const replay of [false, true]) {
         const suffix = replay ? "-replay" : "", card = dialog.querySelector("#tools-current-card" + suffix);
         if (!card) continue;
@@ -12410,21 +12451,23 @@ underlying system, so should run in the browser, Node, or Plask.
           automatic.parentElement.title = preference.error || (preference.autoKeep ? "Automatic keeping is on for this favorite. Remove the star to turn it off; kept sessions stay in Library." : "Favorite this model and confirm to automatically keep their live sessions.");
           automatic.parentElement.querySelector("[data-auto-lock]").hidden = !preference.autoKeep;
         }
+        const recordings = (library == null ? void 0 : library.byRoom.get(room2.toLowerCase())) || [];
         const compare = card.querySelector("#tools-compare-previous");
         if (compare) {
-          const previous = available ? previousModelSessionIds((library == null ? void 0 : library.entries) || [], { room: room2, session: {
-            sessionStartedAt: runtime.sessionStartedAt,
-            history: { timestamps: history.timestamps }
-          } }) : [];
-          compare.disabled = !available || !previous.length;
-          compare.title = !available ? "Record a sample first." : previous.length ? "Compare this live snapshot with " + previous.length + " earlier saved session(s) for " + room2 + "." : "Keep an earlier session for this model to compare with.";
+          const start = (_a = runtime.sessionStartedAt) != null ? _a : history.timestamps[0];
+          let previous = 0;
+          if (available) for (const { archive: { session } } of recordings) {
+            if (((_b = session.sessionStartedAt) != null ? _b : session.history.timestamps[0]) < start) previous++;
+          }
+          compare.disabled = !available || !previous;
+          compare.title = !available ? "Record a sample first." : previous ? "Compare this live snapshot with " + previous + " earlier saved session(s) for " + room2 + "." : "Keep an earlier session for this model to compare with.";
         }
         const retry = card.querySelector("[data-card-retry]");
         retry.hidden = replay || !status.error;
         const historyButton = card.querySelector("[data-card-history]");
         historyButton.disabled = room2 === "unknown";
         historyButton.parentElement.hidden = room2 === "unknown";
-        const count = (library == null ? void 0 : library.entries.filter((entry) => entry.archive.room.toLowerCase() === room2.toLowerCase()).length) || 0;
+        const count = recordings.length;
         historyButton.textContent = "History · " + count;
         historyButton.title = count + " saved sessions for " + room2;
       }
@@ -12460,7 +12503,7 @@ underlying system, so should run in the browser, Node, or Plask.
         const result = keepSessionInLibrary(archive);
         libraryRoom = archive.room.toLowerCase();
         Object.assign(libraryFilters, { room: libraryRoom, query: "", from: "", to: "", favorites: false });
-        render("library", true);
+        render("library", { revealSessions: true });
         tell(result.added ? "Session kept in the library." : result.updated ? "Library session updated; its name and notes were preserved." : "An equal or fuller session is already in the library.");
       }, "tools-keep").className = "tools-history-keep";
       if (replay) currentButton(actions, "Save file", (archive) => downloadDataFile(archive, archiveName(archive)), "tools-save-session");
@@ -12576,15 +12619,15 @@ underlying system, so should run in the browser, Node, or Plask.
           tell("Some entries could not be cleared: " + error.message, true);
         }
       }, "tools-clear-background-inactive").title = "Hide old tracking entries without deleting saved sessions or recovery data.";
-      refreshBackgroundControls();
+      if (!allowStart) refreshBackgroundControls();
     }
     function backgroundSourcesForView() {
       const raw = readPersistentBackgroundComparisonSources().sources;
       const displayed = new Map(readLiveModelSources().sources.map((source) => [source.id, source]));
       return raw.map((source) => displayed.get(source.id) || source);
     }
-    function inactiveBackgroundSources() {
-      return backgroundSourcesForView().filter((source) => ["stopped", "stale"].includes(source.status) && !isComparisonDismissed(source));
+    function inactiveBackgroundSources(sources = backgroundSourcesForView()) {
+      return sources.filter((source) => ["stopped", "stale"].includes(source.status) && !isComparisonDismissed(source));
     }
     function refreshBackgroundControls() {
       const status = dialog.querySelector("#tools-background-status");
@@ -12594,7 +12637,7 @@ underlying system, so should run in the browser, Node, or Plask.
         return !source || !isComparisonDismissed(source);
       });
       const clear = dialog.querySelector("#tools-clear-background-inactive");
-      if (clear) clear.disabled = !inactiveBackgroundSources().length;
+      if (clear) clear.disabled = !inactiveBackgroundSources(sources).length;
       status.hidden = !states.length;
       const visible = new Set(states.map((state) => state.room));
       for (const row of Array.from(status.children)) if (!visible.has(row.dataset.backgroundRoom)) row.remove();
@@ -12665,7 +12708,7 @@ underlying system, so should run in the browser, Node, or Plask.
       Object.assign(comparePicker.filters, { room: snapshot.room.toLowerCase(), query: "", from: "", to: "" });
       pickerOpen.compare = false;
       compareMode = "saved";
-      render("compare");
+      render("compare", { freshLibrary: state });
       (_a = dialog.querySelector("#tools-analysis-chart") || dialog.querySelector("#tools-session-picker > summary")) == null ? void 0 : _a.focus();
     }
     function openSavedComparison() {
@@ -12698,7 +12741,7 @@ underlying system, so should run in the browser, Node, or Plask.
       Object.assign(comparePicker.filters, { room: (snapshot == null ? void 0 : snapshot.room.toLowerCase()) || (pageRoom === "unknown" ? "" : pageRoom.toLowerCase()), query: "", from: "", to: "" });
       pickerOpen.compare = !ids.length;
       compareMode = "saved";
-      render("compare");
+      render("compare", { freshLibrary: state });
       if (!snapshot) tell("Choose a model or session first. Saved sessions compares that model with its earlier saved sessions.");
       else if (!ids.length) tell("No earlier saved sessions for " + snapshot.room + ". Keep an earlier session for this model to compare with.");
     }
@@ -12716,9 +12759,9 @@ underlying system, so should run in the browser, Node, or Plask.
       (_a = dialog.querySelector("#tools-recent-comparison")) == null ? void 0 : _a.scrollIntoView({ block: "nearest" });
     }
     function openHistory(room2) {
-      readLibrary();
+      const freshLibrary = readLibrary();
       libraryRoom = room2;
-      render("history");
+      render("history", { freshLibrary });
       dialog.querySelector("#tools-history-back").focus();
     }
     function renderLibrary() {
@@ -12726,7 +12769,6 @@ underlying system, so should run in the browser, Node, or Plask.
       currentCard();
       currentCard(true);
       observedSignature = "";
-      refreshCurrent();
       updateSessionToolsStatus();
       let limits = null, capacityError = "";
       try {
@@ -12757,13 +12799,12 @@ underlying system, so should run in the browser, Node, or Plask.
       });
       if (state.favoriteError) node(content, "p", state.favoriteError, "tools-muted");
       libraryFilters.room = libraryRoom || "";
-      if (libraryRoom && libraryRoom !== "*" && !state.entries.some((entry) => entry.archive.room.toLowerCase() === libraryRoom)) libraryFilters.room = libraryRoom = "";
+      if (libraryRoom && libraryRoom !== "*" && !state.byRoom.has(libraryRoom)) libraryFilters.room = libraryRoom = "";
       const callbacks = __spreadProps(__spreadValues({
         cardSummary: (entries) => modelCardReader.read(entries),
-        modelComparisonIds: (room2) => latestModelSessionIds(state.entries, room2),
         compareModel: (room2) => {
           var _a;
-          const ids = latestModelSessionIds(state.entries, room2);
+          const ids = latestModelSessionIds(state.byRoom.get(room2) || [], room2);
           if (ids.length < 2) return;
           comparePicker.select(ids);
           Object.assign(comparePicker.filters, { room: room2, query: "", from: "", to: "" });
@@ -12825,7 +12866,7 @@ underlying system, so should run in the browser, Node, or Plask.
           }
         }
       });
-      renderLibraryBrowser(content, state.entries, libraryFilters, librarySelection, Object.fromEntries(Object.entries(callbacks).map(([key, fn]) => [key, action(fn)])), libraryDisclosures);
+      renderLibraryBrowser(content, state, libraryFilters, librarySelection, Object.fromEntries(Object.entries(callbacks).map(([key, fn]) => [key, action(fn)])), libraryDisclosures);
       if (state.damaged.length) {
         node(content, "p", state.damaged.length + " unreadable library record(s) were retained.", "tools-muted");
         if (state.unavailable.length) node(content, "p", "Some records could not be read. The displayed storage size excludes them; saving new sessions waits until they can be read.", "tools-muted");
@@ -12853,7 +12894,7 @@ underlying system, so should run in the browser, Node, or Plask.
         const rooms = new Set(bundle.library.map((entry) => entry.archive.room.toLowerCase()));
         libraryRoom = rooms.size === 1 ? [...rooms][0] : "*";
         Object.assign(libraryFilters, { room: libraryRoom, query: "", from: "", to: "", favorites: false });
-        render("library", true);
+        render("library", { revealSessions: true });
         tell("Imported: " + result.recordings + " new, " + result.updatedRecordings + " updated, " + result.favoriteModels + " favorite models added; existing sessions and model choices were preserved.");
       }, true), "tools-import-session").title = "Import session files or Library bundles. Imported favorites need confirmation before automatic keeping.";
       button(actions, "Refresh", () => render("library"), "tools-refresh-library").title = "Refresh list from this browser";
@@ -13114,7 +13155,7 @@ underlying system, so should run in the browser, Node, or Plask.
       if (!library) readLibrary();
       const heading = node(content, "div", void 0, "tools-actions");
       button(heading, "‹ Sessions", () => {
-        render("library", true);
+        render("library", { revealSessions: true });
         (dialog.querySelector("#tools-model-history") || dialog.querySelector("#tools-sessions-book-toggle")).focus();
       }, "tools-history-back");
       node(heading, "h3", "Model history · " + libraryRoom);
@@ -13474,8 +13515,17 @@ underlying system, so should run in the browser, Node, or Plask.
         }, "tools-backup-restore");
       }
     }
-    function render(next, revealSessions = false) {
+    function markTab(next) {
+      const active = next === "history" || next === "drafts" ? "library" : next;
+      dialog.querySelectorAll("[data-tools-tab]").forEach((button2) => button2.setAttribute("aria-pressed", String(button2.dataset.toolsTab === active)));
+    }
+    function render(next, { revealSessions = false, freshLibrary = null } = {}) {
       var _a;
+      if (opening) {
+        requestedTab = next;
+        markTab(next);
+        return;
+      }
       if (recentView) {
         recentView.dispose();
         recentView = null;
@@ -13500,7 +13550,7 @@ underlying system, so should run in the browser, Node, or Plask.
       analysisSources = null;
       analysisOutput = null;
       analysisReports = null;
-      if (next !== tab) library = null;
+      if (next !== tab) library = freshLibrary;
       tab = next;
       fileRequest++;
       chartDraw = null;
@@ -13514,7 +13564,7 @@ underlying system, so should run in the browser, Node, or Plask.
       }
       content.replaceChildren();
       message.textContent = "";
-      dialog.querySelectorAll("[data-tools-tab]").forEach((button2) => button2.setAttribute("aria-pressed", String(button2.dataset.toolsTab === (tab === "history" || tab === "drafts" ? "library" : tab))));
+      markTab(tab);
       try {
         if (tab === "library") renderLibrary();
         else if (tab === "drafts") renderDrafts();
@@ -13535,6 +13585,7 @@ underlying system, so should run in the browser, Node, or Plask.
       }
     }
     function close() {
+      opening = false;
       if (detachComparisonDismissals) {
         detachComparisonDismissals();
         detachComparisonDismissals = null;
@@ -13606,6 +13657,7 @@ underlying system, so should run in the browser, Node, or Plask.
     }
     closeSessionTools = close;
     refreshSessionTools = (reload) => {
+      if (opening) return;
       if (reload && tab === "library") render("library");
       else refreshCurrent();
     };
@@ -13670,8 +13722,39 @@ underlying system, so should run in the browser, Node, or Plask.
     detachComparisonDismissals = subscribeComparisonDismissals(() => {
       if (current()) refreshBackgroundControls();
     });
-    render("library");
+    async function loadRecordings() {
+      const active = () => opening && current();
+      markTab(requestedTab);
+      content.setAttribute("aria-busy", "true");
+      tell("Loading saved sessions…");
+      const progress = node(content, "progress");
+      progress.setAttribute("aria-label", "Loading saved sessions");
+      try {
+        await libraryReader2.prepareOpening(active, (done, total) => {
+          progress.max = total;
+          progress.value = done;
+        });
+      } catch (error) {
+        if (!active()) return;
+        libraryReader2.clear();
+        content.replaceChildren();
+        tell("Unable to load saved sessions. " + error.message, true);
+        button(content, "Retry", () => {
+          content.replaceChildren();
+          loadRecordings();
+        }, "tools-retry-loading");
+        return;
+      } finally {
+        content.removeAttribute("aria-busy");
+        if (opening && !current() && closeSessionTools === close) close();
+      }
+      if (!active()) return;
+      opening = false;
+      if (requestedTab !== "library") refreshCurrent();
+      render(requestedTab);
+    }
     dialog.querySelector("#tools-close").focus();
+    void loadRecordings();
   }
 
   // src/files.js
@@ -15339,7 +15422,7 @@ underlying system, so should run in the browser, Node, or Plask.
 
   // src/bootstrap.js
   function initializeRuntime() {
-    runtime.TIERSCOPE_VERSION = "3.35.0";
+    runtime.TIERSCOPE_VERSION = "3.36.0-beta.1";
     runtime.API_TIMEOUT_MS = 1e4;
     runtime.DEFAULT_API_INTERVAL_SECONDS = 60;
     runtime.DOM_FALLBACK_INTERVAL_SECONDS = 60;
