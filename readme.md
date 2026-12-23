@@ -2,7 +2,13 @@
 
 TierScope is a free, open-source userscript that charts how a Chaturbate room’s audience changes over time.
 
-## Installation
+## 3.36.0-beta.1 • Large Libraries
+
+[Install the 3.36.0 beta for review](https://raw.githubusercontent.com/newivy2/Chaturbate-TierScope/beta/library-loading/tierscope.user.js) in Tampermonkey. Keep one copy enabled and refresh open room tabs. To return to stable, install the official script below.
+
+The Library opens with a progress indicator while it checks your saved sessions. You can close it or choose a tab as it loads. Sessions Book builds model folders when you expand it. Closing the Library releases its cache. Your recordings, notes and storage limits stay in place.
+
+## Stable installation
 
 Install [Tampermonkey](https://www.tampermonkey.net/), follow Tampermonkey’s [userscript permission instructions](https://www.tampermonkey.net/faq.php?q=Q209) for your browser so installed scripts can run, open [the official userscript](https://raw.githubusercontent.com/newivy2/Chaturbate-TierScope/main/tierscope.user.js), and accept the installation. Refresh a Chaturbate room to start tracking.
 
